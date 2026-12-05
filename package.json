@@ -1,0 +1,30 @@
+{
+  "name": "legacy-leather-house",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Legacy Leather House — luxury leather storefront, admin atelier and self-hosted try-on platform",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c yellow,cyan \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "npm run dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/api && npm run build -w apps/web",
+    "build:web": "npm run build -w apps/web",
+    "deploy:firebase": "npm run build && firebase deploy --only hosting --project legacy-leathers",
+    "typecheck": "npm run typecheck -w apps/api && npm run typecheck -w apps/web",
+    "test": "npm test -w apps/api",
+    "db:migrate": "npm run db:migrate -w apps/api",
+    "db:seed": "npm run db:seed -w apps/api",
+    "db:reset": "npm run db:reset -w apps/api"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

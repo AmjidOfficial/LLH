@@ -1,0 +1,29 @@
+# syntax=docker/dockerfile:1
+# Build from the llh/ directory:
+#   docker build -f Dockerfile.api -t llh-api .
+FROM node:24-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+RUN npm ci
+COPY apps/api apps/api
+RUN npm run build -w @llh/api && npm prune --omit=dev
+
+FROM node:24-slim
+ENV NODE_ENV=production \
+    PORT=4000 \
+    DB_PATH=/data/llh.db \
+    STORAGE_DIR=/data/storage
+WORKDIR /app/apps/api
+COPY --from=build /app/node_modules /app/node_modules
+COPY --from=build /app/apps/api/dist ./dist
+COPY --from=build /app/apps/api/migrations ./migrations
+COPY --from=build /app/apps/api/package.json ./package.json
+RUN mkdir -p /data/storage && chown -R node:node /data
+USER node
+EXPOSE 4000
+VOLUME ["/data"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||4000)+'/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["node", "dist/index.js"]

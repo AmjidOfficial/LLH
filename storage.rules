@@ -1,0 +1,40 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function claim(name) {
+      return request.auth != null ? request.auth.token.get(name, '') : '';
+    }
+    function isStaff() {
+      return claim('role') in ['super_admin', 'admin', 'inventory_manager', 'content_manager', 'order_manager']
+        || claim('email') == 'owner@legacyleatherhouse.pk';
+    }
+    function isImage() {
+      return request.resource.contentType.matches('image/(jpeg|png|webp)')
+        && request.resource.size < 10 * 1024 * 1024;
+    }
+
+    // Catalogue photographs: public to read (the storefront renders them),
+    // staff-only to write.
+    match /product_images/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isStaff() && isImage();
+      allow delete: if isStaff();
+    }
+
+    // Journal / announcement images.
+    match /post_images/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isStaff() && isImage();
+      allow delete: if isStaff();
+    }
+
+    // Bespoke reference images are private: the submitting account and staff
+    // can read them, nobody else.
+    match /bespoke_uploads/{uid}/{allPaths=**} {
+      allow read: if isStaff() || (request.auth != null && request.auth.uid == uid);
+      allow create, update: if request.auth != null && request.auth.uid == uid && isImage();
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">Legacy Leather House monogram</title>
+  <defs>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c29350"/>
+      <stop offset=".5" stop-color="#9a6f33"/>
+      <stop offset="1" stop-color="#6f4c22"/>
+    </linearGradient>
+  </defs>
+  <circle cx="256" cy="256" r="238" fill="none" stroke="#2b180c" stroke-width="10"/>
+  <circle cx="256" cy="256" r="214" fill="none" stroke="url(#brass)" stroke-opacity=".8" stroke-width="2"/>
+  <text x="256" y="300" text-anchor="middle" font-family="Georgia,'Times New Roman',serif" font-size="190" fill="#2b180c" letter-spacing="-18">LL</text>
+  <path d="M164 352h184" stroke="url(#brass)" stroke-width="3"/>
+  <text x="256" y="390" text-anchor="middle" font-family="Georgia,serif" font-size="24" letter-spacing="8" fill="#8a5a34">EST. 1998</text>
+</svg>

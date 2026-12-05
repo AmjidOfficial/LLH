@@ -1,0 +1,4 @@
+# Optional model runtime — install only with a commercially licensed model.
+# Versions must be pinned by the operator for the checkpoint in use.
+# torch
+# diffusers

@@ -1,0 +1,21 @@
+node_modules/
+dist/
+*.log
+.env
+.env.local
+apps/api/data/
+apps/api/storage/
+apps/api/files/
+coverage/
+.DS_Store
+*.tsbuildinfo
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+serviceAccountKey.json
+*serviceAccountKey*.json
+*-firebase-adminsdk-*.json
+
+# Generated evidence and local snapshots
+shots/
+apps/api/test-data/

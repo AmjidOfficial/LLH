@@ -1,0 +1,49 @@
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+
+type Tone = 'info' | 'error';
+
+interface Toast {
+  id: number;
+  message: string;
+  tone: Tone;
+}
+
+interface ToastValue {
+  notify: (message: string, tone?: Tone) => void;
+}
+
+const ToastContext = createContext<ToastValue | null>(null);
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const nextId = useRef(1);
+
+  const notify = useCallback((message: string, tone: Tone = 'info') => {
+    const id = nextId.current++;
+    setToasts((current) => [...current.slice(-3), { id, message, tone }]);
+    setTimeout(() => {
+      setToasts((current) => current.filter((toast) => toast.id !== id));
+    }, 4500);
+  }, []);
+
+  const value = useMemo(() => ({ notify }), [notify]);
+
+  return (
+    <ToastContext.Provider value={value}>
+      {children}
+      <div className="toasts" role="status" aria-live="polite">
+        {toasts.map((toast) => (
+          <div key={toast.id} className={`toast ${toast.tone === 'error' ? 'toast--error' : ''}`}>
+            <span>{toast.message}</span>
+          </div>
+        ))}
+      </div>
+    </ToastContext.Provider>
+  );
+}
+
+export function useToast(): ToastValue {
+  const value = useContext(ToastContext);
+  if (!value) throw new Error('useToast must be used inside ToastProvider');
+  return value;
+}

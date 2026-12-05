@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 150" role="img" aria-labelledby="t">
+  <title id="t">Legacy Leather House</title>
+  <defs>
+    <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e7cf9f"/>
+      <stop offset=".5" stop-color="#c8a464"/>
+      <stop offset="1" stop-color="#8f6836"/>
+    </linearGradient>
+  </defs>
+  <circle cx="72" cy="75" r="54" fill="none" stroke="url(#brass)" stroke-width="4"/>
+  <text x="72" y="96" text-anchor="middle" font-family="Georgia,'Times New Roman',serif" font-size="54" fill="url(#brass)" letter-spacing="-5">LL</text>
+  <text x="160" y="72" font-family="Georgia,'Times New Roman',serif" font-size="42" letter-spacing="3.5" fill="#f0e4cc">LEGACY LEATHER</text>
+  <text x="160" y="122" font-family="Georgia,'Times New Roman',serif" font-size="42" letter-spacing="3.5" fill="#f0e4cc">HOUSE</text>
+  <text x="588" y="68" font-family="Arial,Helvetica,sans-serif" font-size="12" letter-spacing="3" fill="#c8a464">PESHAWAR</text>
+  <text x="588" y="88" font-family="Arial,Helvetica,sans-serif" font-size="12" letter-spacing="3" fill="#c8a464">SINCE 1998</text>
+</svg>
