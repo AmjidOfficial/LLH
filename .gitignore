@@ -29,11 +29,28 @@ serviceAccountKey.json
 *.key
 *.p12
 *.pfx
+*.jks
+*.keystore
+*.ppk
+*.crt
+id_rsa*
+id_ed25519*
+.npmrc
+.netrc
+google-services.json
+GoogleService-Info.plist
+
+# Firebase exports, auth dumps and emulator state
+auth_export/
+firebase-export-*/
+emulator-data/
 
 # Local databases
 *.sqlite
 *.sqlite3
+*.sqlite-*
 *.db
+*.db-*
 
 # Editor noise
 .vscode/
