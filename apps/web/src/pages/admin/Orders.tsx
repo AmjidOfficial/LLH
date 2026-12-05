@@ -23,8 +23,8 @@ interface AdminOrderRow {
 const STATUSES = ['placed', 'confirmed', 'in_production', 'quality_check', 'dispatched', 'delivered', 'cancelled'];
 
 export function AdminOrders() {
-  const [query, setQuery] = useState('');
   const [searchParams, setSearchParams] = useSearchParams();
+  const [query, setQuery] = useState(() => searchParams.get('q') ?? '');
   const requestedStatus = searchParams.get('status') ?? 'all';
   const status = STATUSES.includes(requestedStatus) ? requestedStatus : 'all';
   const debounced = useDebounced(query, 300);

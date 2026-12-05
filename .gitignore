@@ -58,4 +58,5 @@ emulator-data/
 
 # Generated evidence and local snapshots
 shots/
+.scratch/
 **/test-data/

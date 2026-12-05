@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, errorMessage } from '../../lib/api';
 import { useApi } from '../../lib/useApi';
 import { useAuth } from '../../context/AuthContext';
@@ -9,6 +10,7 @@ import { date, dateTime, humanise, pkr } from '../../lib/format';
 import { ErrorPanel, LoadingBlock } from '../../components/ui';
 import { Icon } from '../../components/Icons';
 import { AdminPage, AdminTable, PanelTitle, StatCard } from './AdminUI';
+import { CashFlowChart } from './ExecutiveCharts';
 
 const PURCHASE_CATEGORIES = ['leather', 'hardware', 'lining', 'packaging', 'other'];
 const EXPENSE_CATEGORIES = ['rent', 'utilities', 'salaries', 'marketing', 'shipping', 'repairs', 'other'];
@@ -237,6 +239,10 @@ export function AdminFinance() {
 
           <section className="panel panel--pad admin-panel">
             <PanelTitle title="Last six months" side={<span className="tiny">Net cash by month</span>} />
+            <CashFlowChart
+              series={data.series.map((row) => ({ ...row, onlinePkr: 0, counterPkr: 0 }))}
+              showCosts
+            />
             <AdminTable head={['Month', 'Sales', 'Purchases', 'Expenses', 'Net cash']}>
               {data.series.map((row) => (
                 <tr key={row.month}>
@@ -470,12 +476,20 @@ export function AdminFinance() {
               <section className="panel panel--pad admin-panel">
                 <PanelTitle
                   title={`Paid online orders · ${monthLabel(data.month)}`}
-                  side={<span className="tiny">{pkr(totals.onlinePkr)}</span>}
+                  side={
+                    <Link to="/admin/orders" className="link">
+                      All orders
+                    </Link>
+                  }
                 />
                 <AdminTable head={['Order', 'Customer', 'Placed', 'Total']} empty="No paid online orders this month.">
                   {data.paidOrders.map((order) => (
                     <tr key={order.id}>
-                      <td className="mono">{order.orderNumber}</td>
+                      <td>
+                        <Link to={`/admin/orders/${order.id}`} className="mono admin-link">
+                          {order.orderNumber}
+                        </Link>
+                      </td>
                       <td>{order.customerName}</td>
                       <td className="muted">{dateTime(order.createdAt)}</td>
                       <td className="num">{pkr(order.totalPkr)}</td>

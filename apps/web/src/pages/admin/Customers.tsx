@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useApi } from '../../lib/useApi';
 import { date, pkr, whatsappLink } from '../../lib/format';
 import { ErrorPanel, LoadingBlock } from '../../components/ui';
@@ -81,7 +82,19 @@ export function AdminCustomers() {
                 '—'
               )}
             </td>
-            <td>{row.orderCount}</td>
+            <td>
+              {row.orderCount > 0 ? (
+                <Link
+                  className="admin-link"
+                  to={`/admin/orders?q=${encodeURIComponent(row.phone ?? row.fullName)}`}
+                  title="Open this customer's orders"
+                >
+                  {row.orderCount}
+                </Link>
+              ) : (
+                row.orderCount
+              )}
+            </td>
             <td>{pkr(row.spendPkr)}</td>
             <td className="tiny">{date(row.createdAt)}</td>
           </tr>
