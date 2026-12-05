@@ -67,12 +67,15 @@ function jobPayload(job: TryonJobRow, includeSource: boolean) {
   };
 }
 
-router.get('/tryon/config', (_req, res) => {
+router.get('/tryon/config', async (_req, res) => {
   const provider = tryonProvider();
+  const health = provider.available()
+    ? await provider.healthCheck()
+    : { ok: false, detail: provider.unavailableReason() ?? 'Worker is not configured.' };
   res.json({
-    available: provider.available(),
+    available: provider.available() && health.ok,
     provider: provider.name,
-    reason: provider.unavailableReason(),
+    reason: health.ok ? null : health.detail,
     retentionHours: env.TRYON_RETENTION_HOURS,
     jobsPerHour: env.TRYON_JOBS_PER_HOUR,
     requirements: {
@@ -89,12 +92,15 @@ router.get('/tryon/config', (_req, res) => {
   });
 });
 
-router.post('/tryon/jobs', upload.single('photo'), (req, res) => {
+router.post('/tryon/jobs', upload.single('photo'), async (req, res) => {
   const provider = tryonProvider();
-  if (!provider.available()) {
+  const health = provider.available()
+    ? await provider.healthCheck()
+    : { ok: false, detail: provider.unavailableReason() ?? 'Worker is not configured.' };
+  if (!provider.available() || !health.ok) {
     throw unavailable(
       'The try-on engine is not connected to this environment yet, so no result can be produced. You can still request a piece on WhatsApp.',
-      { reason: provider.unavailableReason() }
+      { reason: health.detail }
     );
   }
   if (req.body.consent !== 'true') {
