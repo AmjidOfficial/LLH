@@ -806,17 +806,20 @@ async function importCatalogue(): Promise<{ imported: number; skipped: number; t
 }
 
 async function overview() {
-  const [orders, products, reviews, bespoke, users, sales, audit, purchases, expenses] = await Promise.all([
+  const role = await currentRole();
+  const financeAllowed = can(role, 'finance:read');
+  const [orders, products, reviews, bespoke, users, sales, audit] = await Promise.all([
     getDocs(collection(db, 'orders')),
     loadAllProducts(),
     getDocs(collection(db, 'reviews')),
     getDocs(collection(db, 'bespoke_orders')),
     getDocs(collection(db, 'users')),
     getDocs(collection(db, 'pos_sales')),
-    getDocs(collection(db, 'audit_logs')),
-    getDocs(collection(db, 'purchases')),
-    getDocs(collection(db, 'expenses'))
+    getDocs(collection(db, 'audit_logs'))
   ]);
+  const [purchases, expenses] = financeAllowed
+    ? await Promise.all([getDocs(collection(db, 'purchases')), getDocs(collection(db, 'expenses'))])
+    : [null, null];
 
   const orderRows = orders.docs.map((item) => orderFrom(item.id, item.data()));
   const active = products.filter((product) => product.status === 'active');
@@ -850,7 +853,9 @@ async function overview() {
   const posSales30 = posRows
     .filter((sale) => new Date(sale.createdAt).getTime() >= since)
     .reduce((total, sale) => total + sale.total, 0);
-  const moneyOut30 = (docs: typeof purchases.docs) =>
+  const purchaseDocs = purchases?.docs ?? [];
+  const expenseDocs = expenses?.docs ?? [];
+  const moneyOut30 = (docs: typeof purchaseDocs) =>
     docs.reduce((total, item) => {
       const data = item.data();
       return new Date(iso(data.paidAt)).getTime() >= since ? total + num(data.amountPkr) : total;
@@ -859,8 +864,40 @@ async function overview() {
     paid
       .filter((order) => new Date(order.createdAt).getTime() >= since)
       .reduce((total, order) => total + order.totals.totalPkr, 0) + posSales30;
-  const purchases30 = moneyOut30(purchases.docs);
-  const expenses30 = moneyOut30(expenses.docs);
+  const purchases30 = moneyOut30(purchaseDocs);
+  const expenses30 = moneyOut30(expenseDocs);
+
+  const series = lastMonths(monthOf(nowIso()), 6).map((key) => {
+    const online = paid
+      .filter((order) => monthOf(order.createdAt) === key)
+      .reduce((total, order) => total + order.totals.totalPkr, 0);
+    const counter = posRows
+      .filter((sale) => monthOf(sale.createdAt) === key)
+      .reduce((total, sale) => total + sale.total, 0);
+    const monthPurchases = purchaseDocs.reduce((total, item) => {
+      const data = item.data();
+      return monthOf(iso(data.paidAt)) === key ? total + num(data.amountPkr) : total;
+    }, 0);
+    const monthExpenses = expenseDocs.reduce((total, item) => {
+      const data = item.data();
+      return monthOf(iso(data.paidAt)) === key ? total + num(data.amountPkr) : total;
+    }, 0);
+    const salesTotal = online + counter;
+    return {
+      month: key,
+      onlinePkr: online,
+      counterPkr: counter,
+      salesPkr: salesTotal,
+      purchasesPkr: monthPurchases,
+      expensesPkr: monthExpenses,
+      netPkr: salesTotal - monthPurchases - monthExpenses
+    };
+  });
+
+  const orderStatus = orderRows.reduce<Record<string, number>>((counts, order) => {
+    counts[order.status] = (counts[order.status] ?? 0) + 1;
+    return counts;
+  }, {});
 
   return {
     orders: {
@@ -912,12 +949,20 @@ async function overview() {
       total: bespokeRows.length
     },
     tryon: { queued: 0, running: 0, succeeded: 0, failed: 0 },
-    finance: {
-      salesPkr: financeSales30,
-      purchasesPkr: purchases30,
-      expensesPkr: expenses30,
-      netPkr: financeSales30 - purchases30 - expenses30
-    },
+    ...(financeAllowed
+      ? {
+          finance: {
+            salesPkr: financeSales30,
+            purchasesPkr: purchases30,
+            expensesPkr: expenses30,
+            netPkr: financeSales30 - purchases30 - expenses30
+          }
+        }
+      : {}),
+    series,
+    orderStatus,
+    staff: users.docs.filter((item) => roleOf(item.data().role) !== 'customer').length,
+    activityCount: audit.docs.length,
     bestSellers: [...sellerMap.values()].sort((a, b) => b.qty - a.qty).slice(0, 5),
     recentOrders: [...orderRows]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))

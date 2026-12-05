@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useApi, useDebounced } from '../../lib/useApi';
 import { date, humanise, ORDER_STATUS_LABELS, PAYMENT_STATUS_LABELS, pkr } from '../../lib/format';
 import { ErrorPanel, LoadingBlock, StatusChip } from '../../components/ui';
@@ -24,7 +24,9 @@ const STATUSES = ['placed', 'confirmed', 'in_production', 'quality_check', 'disp
 
 export function AdminOrders() {
   const [query, setQuery] = useState('');
-  const [status, setStatus] = useState('all');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedStatus = searchParams.get('status') ?? 'all';
+  const status = STATUSES.includes(requestedStatus) ? requestedStatus : 'all';
   const debounced = useDebounced(query, 300);
   const params = new URLSearchParams();
   if (status !== 'all') params.set('status', status);
@@ -35,6 +37,13 @@ export function AdminOrders() {
     [suffix]
   );
 
+  const changeStatus = (value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (value === 'all') next.delete('status');
+    else next.set('status', value);
+    setSearchParams(next, { replace: true });
+  };
+
   return (
     <AdminPage
       eyebrow="Orders"
@@ -44,7 +53,7 @@ export function AdminOrders() {
       <div className="admin-toolbar">
         <label className="sort-field">
           <span className="sr-only">Filter by status</span>
-          <select className="select" value={status} onChange={(event) => setStatus(event.target.value)}>
+          <select className="select" value={status} onChange={(event) => changeStatus(event.target.value)}>
             <option value="all">All statuses</option>
             {STATUSES.map((value) => (
               <option key={value} value={value}>

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 
 export function AdminPage({
   eyebrow,
@@ -32,19 +33,29 @@ export function StatCard({
   label,
   value,
   note,
-  tone = 'plain'
+  tone = 'plain',
+  to
 }: {
   label: string;
   value: ReactNode;
   note?: string;
   tone?: 'plain' | 'ok' | 'warn' | 'danger';
+  to?: string;
 }) {
-  return (
-    <div className={`stat-card stat-card--${tone}`}>
+  const body = (
+    <>
       <span className="tiny">{label}</span>
       <strong>{value}</strong>
       {note && <span className="stat-card__note">{note}</span>}
-    </div>
+    </>
+  );
+  const className = `stat-card stat-card--${tone}${to ? ' stat-card--link' : ''}`;
+  return to ? (
+    <Link to={to} className={className}>
+      {body}
+    </Link>
+  ) : (
+    <div className={className}>{body}</div>
   );
 }
 

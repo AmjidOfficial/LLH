@@ -388,6 +388,18 @@ export interface Overview {
   bestSellers: { product_id: string; title: string; qty: number; value: number }[];
   recentOrders: { id: string; order_number: string; customer_name: string; total_pkr: number; status: string; created_at: string }[];
   recentAudit: { id: string; actor_email: string | null; action: string; entity: string; entity_id: string | null; created_at: string }[];
+  orderStatus?: Record<string, number>;
+  series?: {
+    month: string;
+    onlinePkr: number;
+    counterPkr: number;
+    salesPkr: number;
+    purchasesPkr: number;
+    expensesPkr: number;
+    netPkr: number;
+  }[];
+  staff?: number;
+  activityCount?: number;
   // Money in and out over the last 30 days. Counter sales + paid online orders
   // count as sales; purchases are stock spend, not cost of goods.
   finance?: { salesPkr: number; purchasesPkr: number; expensesPkr: number; netPkr: number };
