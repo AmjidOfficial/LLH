@@ -15,7 +15,7 @@ be supplied by the operator, with a licence that permits commercial use.
 { "status": "ok" | "unconfigured", "model": "name", "detail": "...", "license_confirmed": true }
 ```
 
-The API treats `status == "ok"` as healthy. `unconfigured` is a legitimate,
+The API treats `status == "ok"` as healthy and checks this endpoint before accepting a new job. The worker token is mandatory for inference. `unconfigured` is a legitimate,
 honest state and the storefront will say the engine is awaiting a GPU worker.
 
 ### `POST /v1/tryon`
@@ -31,7 +31,7 @@ Multipart fields:
 | `size`     | string | optional                                   |
 | `colour`   | string | optional                                   |
 
-Requires `Authorization: Bearer $WORKER_TOKEN` when the token is set.
+Requires `Authorization: Bearer $WORKER_TOKEN`. Inference returns `503` when no worker token is configured.
 
 Returns `image/jpeg` bytes on success, with `X-Tryon-Model` and `X-Tryon-Job`
 headers. Errors: `401` unauthorised, `413` too large, `422` invalid image,
