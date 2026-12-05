@@ -2,6 +2,7 @@ import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
 import { getStorage, type FirebaseStorage } from 'firebase/storage';
+import { getFunctions, type Functions } from 'firebase/functions';
 
 // Values are the public Firebase web-app config (safe to ship in the bundle).
 // Env overrides win; the fallbacks are the `legacy-leathers` web app shown in
@@ -25,3 +26,4 @@ const databaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID ?? 'default';
 export const firebaseAuth: Auth = getAuth(app);
 export const firebaseDb: Firestore = getFirestore(app, databaseId);
 export const firebaseStorage: FirebaseStorage = getStorage(app);
+export const firebaseFunctions: Functions = getFunctions(app, 'asia-south1');
