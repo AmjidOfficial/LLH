@@ -1,21 +1,44 @@
 node_modules/
 dist/
 *.log
+
+# Environment files anywhere — examples stay tracked
 .env
 .env.local
+.env.*
+!.env.example
+!**/.env.example
+
 apps/api/data/
 apps/api/storage/
 apps/api/files/
 coverage/
 .DS_Store
+Thumbs.db
+Desktop.ini
 *.tsbuildinfo
 .firebase/
 firebase-debug.log
 firebase-debug.*.log
+
+# Credentials and keys — never commit
 serviceAccountKey.json
 *serviceAccountKey*.json
 *-firebase-adminsdk-*.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local databases
+*.sqlite
+*.sqlite3
+*.db
+
+# Editor noise
+.vscode/
+.idea/
 
 # Generated evidence and local snapshots
 shots/
-apps/api/test-data/
+**/test-data/
