@@ -22,6 +22,7 @@ interface CartLine {
   unitPrice: number;
   quantity: number;
   available: number;
+  tracked: boolean;
   image: string | null;
 }
 
@@ -57,14 +58,14 @@ const PAYMENT_LABELS: Record<string, string> = {
 const inInventory = (product: AdminProduct) =>
   product.origin === 'inventory' && product.status === 'active';
 
-const tracked = (product: AdminProduct) =>
-  product.stock.isPublic &&
-  (product.variants && product.variants.length > 0
-    ? product.variants.some((variant) => variant.stockQuantity > 0)
-    : product.stock.quantity > 0);
+// Untracked pieces are still sellable — the sale is recorded, only stock is left alone.
+const tracksStock = (product: AdminProduct) => product.stock.isPublic;
 
 const priced = (product: AdminProduct) =>
   product.price.status === 'fixed' && product.price.amountPkr !== null;
+
+// Server clamps a line to 20; use the same ceiling when stock is not tracked.
+const OPEN_AVAILABILITY = 20;
 
 function variantsOf(product: AdminProduct): AdminVariant[] {
   return product.variants ?? [];
@@ -103,14 +104,17 @@ export function AdminPos() {
   );
 
   const blocked = useMemo(
-    () => inventory.filter((product) => !tracked(product) || (!priced(product) && !canPrice)),
+    () =>
+      inventory.filter(
+        (product) => product.price.status === 'sold' || (!priced(product) && !canPrice)
+      ),
     [inventory, canPrice]
   );
 
   const products = useMemo(() => {
     const term = query.trim().toLowerCase();
     return inventory
-      .filter((product) => tracked(product) && (priced(product) || canPrice))
+      .filter((product) => product.price.status !== 'sold' && (priced(product) || canPrice))
       .filter((product) =>
         !term
           ? true
@@ -153,22 +157,28 @@ export function AdminPos() {
       return;
     }
     if (!priced(product) && !canPrice) return;
-    if (!tracked(product)) {
-      notify('Set stock for this piece in Catalogue before selling it.', 'error');
+    const trackedLine = tracksStock(product);
+    const available = trackedLine
+      ? variant
+        ? variant.stockQuantity
+        : product.stock.quantity
+      : OPEN_AVAILABILITY;
+    if (trackedLine && available <= 0) {
+      notify(variant ? 'That size is out of stock.' : 'That piece is out of stock.', 'error');
       return;
     }
     const variantId = variant?.id ?? null;
     const key = `${product.id}:${variantId ?? 'default'}`;
-    const available = variant ? variant.stockQuantity : product.stock.quantity;
-    if (available <= 0) {
-      notify('That size is out of stock.', 'error');
-      return;
-    }
     setCart((current) => {
       const existing = current.find((line) => line.key === key);
       if (existing) {
         if (existing.quantity >= existing.available) {
-          notify(`Only ${existing.available} in stock for this line.`, 'error');
+          notify(
+            trackedLine
+              ? `Only ${existing.available} in stock for this line.`
+              : `That is the most one ticket can hold for this piece.`,
+            'error'
+          );
           return current;
         }
         return current.map((line) =>
@@ -188,6 +198,7 @@ export function AdminPos() {
           unitPrice: variant?.pricePkr ?? product.price.amountPkr ?? 0,
           quantity: 1,
           available,
+          tracked: trackedLine,
           image: product.images[0]?.url ?? null
         }
       ];
@@ -241,10 +252,11 @@ export function AdminPos() {
         note: note.trim() || undefined
       };
       const result = await api<{ sale: SaleReceipt }>('/api/pos/sales', { method: 'POST', body: payload });
+      const touchedStock = cart.some((line) => line.tracked);
       setReceipt(result.sale);
       resetSale();
       reload();
-      notify(`Sale ${result.sale.saleNumber} recorded. Stock updated.`);
+      notify(`Sale ${result.sale.saleNumber} recorded.${touchedStock ? ' Stock updated.' : ''}`);
     } catch (err) {
       notify(errorMessage(err), 'error');
     } finally {
@@ -334,7 +346,7 @@ export function AdminPos() {
     <AdminPage
       eyebrow="Point of sale"
       title="The counter."
-      lead="Ring up pieces sold in the boutique. Each completed sale deducts stock atomically, so the storefront and WhatsApp orders see the same ledger."
+      lead="Ring up anything sold in the boutique. Pieces with tracked stock are deducted atomically so the storefront and WhatsApp orders see the same ledger; untracked display pieces are still sellable and recorded."
     >
       {error && <ErrorPanel message={error} onRetry={reload} />}
       {loading && !data && <LoadingBlock label="Opening the register…" />}
@@ -373,7 +385,7 @@ export function AdminPos() {
                 ) : query.trim() ? (
                   <p>No piece matches this search.</p>
                 ) : blockedVisible.length > 0 ? (
-                  <p>Nothing is ready to sell yet — finish the setup below.</p>
+                  <p>Nothing at this counter is sellable right now — see below.</p>
                 ) : (
                   <p>No pieces in the boutique inventory yet.</p>
                 )}
@@ -391,7 +403,11 @@ export function AdminPos() {
                         onClick={() =>
                           variants.length > 0 ? setExpanded(open ? null : product.id) : addLine(product, null)
                         }
-                        disabled={variants.length > 0 && variants.every((v) => v.stockQuantity <= 0)}
+                        disabled={
+                          tracksStock(product) &&
+                          variants.length > 0 &&
+                          variants.every((v) => v.stockQuantity <= 0)
+                        }
                       >
                         <span className="admin-thumb">
                           {product.images[0] ? (
@@ -404,9 +420,21 @@ export function AdminPos() {
                           <strong>{product.title}</strong>
                           <span className="admin-table-sub mono">{product.sku}</span>
                           <span className="pos-card__meta">
-                            <span>{priced(product) ? pkr(product.price.amountPkr) : 'Price on request'}</span>
-                            <span className={`chip chip--${product.stock.status === 'in_stock' ? 'ok' : 'warn'}`}>
-                              {stockNote(product)}
+                            <span>
+                              {priced(product)
+                                ? pkr(product.price.amountPkr)
+                                : canPrice
+                                  ? 'Enter price at till'
+                                  : 'Price on request'}
+                            </span>
+                            <span
+                              className={
+                                tracksStock(product)
+                                  ? `chip chip--${product.stock.status === 'in_stock' ? 'ok' : 'warn'}`
+                                  : 'chip chip--plain'
+                              }
+                            >
+                              {tracksStock(product) ? stockNote(product) : 'Untracked stock'}
                             </span>
                           </span>
                           {variants.length > 0 && (
@@ -421,11 +449,13 @@ export function AdminPos() {
                               key={variant.id}
                               type="button"
                               className="pos-size"
-                              disabled={variant.stockQuantity <= 0}
+                              disabled={tracksStock(product) && variant.stockQuantity <= 0}
                               onClick={() => addLine(product, variant)}
                             >
                               <strong>{variant.size ?? variant.sku ?? 'Size'}</strong>
-                              <span>{variant.stockQuantity} left</span>
+                              <span>
+                                {tracksStock(product) ? `${variant.stockQuantity} left` : 'Tap to add'}
+                              </span>
                             </button>
                           ))}
                         </div>
@@ -438,7 +468,7 @@ export function AdminPos() {
 
             {blockedVisible.length > 0 && (
               <div className="pos-blocked">
-                <p className="hint">Waiting on stock or a price — finish these in Catalogue:</p>
+                <p className="hint">Not sellable at this counter:</p>
                 <ul className="pos-grid">
                   {blockedVisible.map((product) => (
                     <li key={product.id} className="pos-card is-blocked">
@@ -456,11 +486,9 @@ export function AdminPos() {
                           <span className="pos-card__meta">
                             <span>{priced(product) ? pkr(product.price.amountPkr) : 'Price on request'}</span>
                             <span className="chip chip--warn">
-                              {!tracked(product)
-                                ? 'No tracked stock'
-                                : product.price.status === 'sold'
-                                  ? 'Marked sold'
-                                  : 'Quoted — admin only'}
+                              {product.price.status === 'sold'
+                                ? 'Marked sold'
+                                : 'Quoted — owner or admin only'}
                             </span>
                           </span>
                         </span>

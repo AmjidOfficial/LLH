@@ -1462,10 +1462,8 @@ async function recordPosSale(body: Record<string, unknown>) {
       if (product.price.status !== 'fixed' && !mayOverridePrice) {
         throw new ApiError(409, 'not_sellable', `${product.title} is a quoted piece. Only the owner or an admin can set its price at the counter.`, null);
       }
-      if (!product.stock.isPublic) {
-        throw new ApiError(409, 'stock_untracked', `${product.title} does not track stock. Add stock in Catalogue first.`, null);
-      }
-      if (product.stock.status === 'out_of_stock' || product.stock.status === 'sold') {
+      const tracksStock = product.stock.isPublic;
+      if (tracksStock && (product.stock.status === 'out_of_stock' || product.stock.status === 'sold')) {
         throw new ApiError(409, 'out_of_stock', `${product.title} is marked out of stock.`, null);
       }
 
@@ -1478,13 +1476,13 @@ async function recordPosSale(body: Record<string, unknown>) {
         }
         variant = variants.find((row) => row.id === variantId) ?? null;
         if (!variant) throw new ApiError(409, 'variant_missing', `That size of ${product.title} is no longer offered.`, null);
-        if (variant.stockStatus === 'out_of_stock' || variant.stockStatus === 'sold') {
+        if (tracksStock && (variant.stockStatus === 'out_of_stock' || variant.stockStatus === 'sold')) {
           throw new ApiError(409, 'out_of_stock', `That size of ${product.title} is out of stock.`, null);
         }
-        if (variant.stockQuantity < quantity) {
+        if (tracksStock && variant.stockQuantity < quantity) {
           throw new ApiError(409, 'out_of_stock', `Only ${variant.stockQuantity} left of ${product.title} in that size.`, null);
         }
-      } else if (product.stock.quantity < quantity) {
+      } else if (tracksStock && product.stock.quantity < quantity) {
         throw new ApiError(409, 'out_of_stock', `Only ${product.stock.quantity} left of ${product.title}.`, null);
       }
 
@@ -1516,41 +1514,43 @@ async function recordPosSale(body: Record<string, unknown>) {
       const lineTotal = unitPrice * quantity;
       subtotal += lineTotal;
 
-      const nextVariants = variant
-        ? variants.map((row) => {
-            if (row.id !== variantId) return row;
-            const next = row.stockQuantity - quantity;
-            return {
-              ...row,
-              stockQuantity: next,
-              stockStatus: next <= 0 ? 'out_of_stock' : next <= 5 ? 'low_stock' : 'in_stock'
-            };
-          })
-        : variants;
-      const nextQuantity = product.stock.quantity - quantity;
-      const nextStatus: StockStatus =
-        nextQuantity <= 0 ? 'out_of_stock' : nextQuantity <= 5 ? 'low_stock' : 'in_stock';
+      if (tracksStock) {
+        const nextVariants = variant
+          ? variants.map((row) => {
+              if (row.id !== variantId) return row;
+              const next = row.stockQuantity - quantity;
+              return {
+                ...row,
+                stockQuantity: next,
+                stockStatus: next <= 0 ? 'out_of_stock' : next <= 5 ? 'low_stock' : 'in_stock'
+              };
+            })
+          : variants;
+        const nextQuantity = product.stock.quantity - quantity;
+        const nextStatus: StockStatus =
+          nextQuantity <= 0 ? 'out_of_stock' : nextQuantity <= 5 ? 'low_stock' : 'in_stock';
 
-      writes.push({
-        ref: refs[index],
-        data: {
-          variants: nextVariants,
-          stock: { ...product.stock, quantity: nextQuantity, status: nextStatus, label: stockLabel(nextStatus) },
-          updatedAt: createdAt
-        }
-      });
-      movements.push({
-        productId: product.id,
-        variantId,
-        delta: -quantity,
-        reason: 'sale',
-        note: `POS ${saleNumber}`,
-        size: variant?.size ?? null,
-        colour: variant?.colour ?? product.colour,
-        actorEmail: fbUser.email ?? null,
-        createdAt,
-        _ts: serverTimestamp()
-      });
+        writes.push({
+          ref: refs[index],
+          data: {
+            variants: nextVariants,
+            stock: { ...product.stock, quantity: nextQuantity, status: nextStatus, label: stockLabel(nextStatus) },
+            updatedAt: createdAt
+          }
+        });
+        movements.push({
+          productId: product.id,
+          variantId,
+          delta: -quantity,
+          reason: 'sale',
+          note: `POS ${saleNumber}`,
+          size: variant?.size ?? null,
+          colour: variant?.colour ?? product.colour,
+          actorEmail: fbUser.email ?? null,
+          createdAt,
+          _ts: serverTimestamp()
+        });
+      }
       saleItems.push({
         productId: product.id,
         name: product.title,
