@@ -36,6 +36,9 @@ service cloud.firestore {
     function canAudit() {
       return isSuperAdmin() || isAdmin() || isOwnerEmail();
     }
+    function canFinance() {
+      return isSuperAdmin() || isAdmin() || isOwnerEmail();
+    }
 
     // Store settings power the public storefront (WhatsApp number, address,
     // policy text), so reads are public. Writes require a staff token claim or
@@ -175,6 +178,26 @@ service cloud.firestore {
     match /inventory_movements/{movementId} {
       allow read: if isStaff();
       allow create: if canCatalog() || canOrders();
+      allow update, delete: if false;
+    }
+
+    // Money movements are append-only and owner/admin only. The recording
+    // staff member's UID is stamped by the client and enforced here.
+    match /purchases/{entryId} {
+      allow read: if canFinance();
+      allow create: if canFinance()
+        && request.resource.data.amountPkr is number
+        && request.resource.data.amountPkr > 0
+        && request.resource.data.recordedByUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /expenses/{entryId} {
+      allow read: if canFinance();
+      allow create: if canFinance()
+        && request.resource.data.amountPkr is number
+        && request.resource.data.amountPkr > 0
+        && request.resource.data.recordedByUid == request.auth.uid;
       allow update, delete: if false;
     }
 

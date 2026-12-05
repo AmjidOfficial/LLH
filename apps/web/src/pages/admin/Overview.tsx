@@ -81,6 +81,22 @@ export function AdminOverview() {
             tone={pos.sales > 0 ? 'ok' : 'plain'}
           />
         )}
+        {data.finance && (
+          <>
+            <StatCard
+              label="Purchases · 30 days"
+              value={pkr(data.finance.purchasesPkr)}
+              note={`Expenses ${pkr(data.finance.expensesPkr)}`}
+              tone={data.finance.purchasesPkr > 0 ? 'warn' : 'plain'}
+            />
+            <StatCard
+              label="Net cash · 30 days"
+              value={pkr(data.finance.netPkr)}
+              note="Sales − purchases − expenses"
+              tone={data.finance.netPkr < 0 ? 'danger' : data.finance.netPkr > 0 ? 'ok' : 'plain'}
+            />
+          </>
+        )}
         <StatCard
           label="Reviews"
           value={data.reviews.pending}

@@ -806,14 +806,16 @@ async function importCatalogue(): Promise<{ imported: number; skipped: number; t
 }
 
 async function overview() {
-  const [orders, products, reviews, bespoke, users, sales, audit] = await Promise.all([
+  const [orders, products, reviews, bespoke, users, sales, audit, purchases, expenses] = await Promise.all([
     getDocs(collection(db, 'orders')),
     loadAllProducts(),
     getDocs(collection(db, 'reviews')),
     getDocs(collection(db, 'bespoke_orders')),
     getDocs(collection(db, 'users')),
     getDocs(collection(db, 'pos_sales')),
-    getDocs(collection(db, 'audit_logs'))
+    getDocs(collection(db, 'audit_logs')),
+    getDocs(collection(db, 'purchases')),
+    getDocs(collection(db, 'expenses'))
   ]);
 
   const orderRows = orders.docs.map((item) => orderFrom(item.id, item.data()));
@@ -844,6 +846,21 @@ async function overview() {
       addSeller(str(item.productId), str(item.name), num(item.quantity), num(item.lineTotalPkr));
     }
   }
+
+  const posSales30 = posRows
+    .filter((sale) => new Date(sale.createdAt).getTime() >= since)
+    .reduce((total, sale) => total + sale.total, 0);
+  const moneyOut30 = (docs: typeof purchases.docs) =>
+    docs.reduce((total, item) => {
+      const data = item.data();
+      return new Date(iso(data.paidAt)).getTime() >= since ? total + num(data.amountPkr) : total;
+    }, 0);
+  const financeSales30 =
+    paid
+      .filter((order) => new Date(order.createdAt).getTime() >= since)
+      .reduce((total, order) => total + order.totals.totalPkr, 0) + posSales30;
+  const purchases30 = moneyOut30(purchases.docs);
+  const expenses30 = moneyOut30(expenses.docs);
 
   return {
     orders: {
@@ -895,6 +912,12 @@ async function overview() {
       total: bespokeRows.length
     },
     tryon: { queued: 0, running: 0, succeeded: 0, failed: 0 },
+    finance: {
+      salesPkr: financeSales30,
+      purchasesPkr: purchases30,
+      expensesPkr: expenses30,
+      netPkr: financeSales30 - purchases30 - expenses30
+    },
     bestSellers: [...sellerMap.values()].sort((a, b) => b.qty - a.qty).slice(0, 5),
     recentOrders: [...orderRows]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -919,6 +942,214 @@ async function overview() {
         entity_id: strOrNull(entry.data.entityId),
         created_at: iso(entry.data.createdAt)
       }))
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Finance — purchases and expenses
+// ---------------------------------------------------------------------------
+
+const PURCHASE_CATEGORIES = ['leather', 'hardware', 'lining', 'packaging', 'other'] as const;
+const EXPENSE_CATEGORIES = ['rent', 'utilities', 'salaries', 'marketing', 'shipping', 'repairs', 'other'] as const;
+
+function monthOf(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value.slice(0, 7);
+  return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function lastMonths(month: string, count: number): string[] {
+  const [year, mon] = month.split('-').map((part) => Number(part));
+  const out: string[] = [];
+  for (let index = count - 1; index >= 0; index -= 1) {
+    const date = new Date(year, mon - 1 - index, 1);
+    out.push(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`);
+  }
+  return out;
+}
+
+function paidAtDate(raw: unknown): string {
+  const text = str(raw).trim();
+  const parsed = new Date(text);
+  if (!text || Number.isNaN(parsed.getTime())) {
+    throw new ApiError(400, 'invalid_date', 'Choose the date the money moved.', null);
+  }
+  return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+}
+
+function pkrAmount(raw: unknown, label: string): number {
+  const value = Math.round(num(raw));
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new ApiError(400, 'invalid_amount', `Enter the ${label} in PKR (greater than zero).`, null);
+  }
+  if (value > 100000000) {
+    throw new ApiError(400, 'invalid_amount', `That ${label} is larger than this ledger accepts.`, null);
+  }
+  return value;
+}
+
+async function createFinanceEntry(kind: 'purchase' | 'expense', body: Record<string, unknown>) {
+  if (!can(await currentRole(), 'finance:write')) {
+    throw new ApiError(403, 'forbidden', 'Your role cannot record money movements.', null);
+  }
+  const fbUser = await requireUser();
+  const description = str(body.description).trim();
+  if (description.length < 2 || description.length > 200) {
+    throw new ApiError(400, 'invalid_description', 'Describe what was bought or paid for (2–200 characters).', null);
+  }
+  const allowed: readonly string[] = kind === 'purchase' ? PURCHASE_CATEGORIES : EXPENSE_CATEGORIES;
+  const rawCategory = str(body.category);
+  const entry = {
+    kind,
+    category: allowed.includes(rawCategory) ? rawCategory : 'other',
+    supplier: strOrNull(body.supplier)?.slice(0, 120) ?? null,
+    description,
+    amountPkr: pkrAmount(body.amountPkr, kind === 'purchase' ? 'purchase amount' : 'expense amount'),
+    paidAt: paidAtDate(body.paidAt),
+    reference: strOrNull(body.reference)?.slice(0, 80) ?? null,
+    note: strOrNull(body.note)?.slice(0, 500) ?? null,
+    createdAt: nowIso(),
+    recordedByEmail: fbUser.email ?? null,
+    recordedByUid: fbUser.uid
+  };
+  const ref = await addDoc(collection(db, kind === 'purchase' ? 'purchases' : 'expenses'), {
+    ...entry,
+    _ts: serverTimestamp()
+  });
+  await audit(kind === 'purchase' ? 'finance.purchase' : 'finance.expense', kind, ref.id, {
+    description: entry.description,
+    amountPkr: entry.amountPkr,
+    category: entry.category,
+    paidAt: entry.paidAt
+  });
+  return { entry: { id: ref.id, ...entry } };
+}
+
+async function financeSummary(url: URL) {
+  if (!can(await currentRole(), 'finance:read')) {
+    throw new ApiError(403, 'forbidden', 'Your role cannot read the finance ledger.', null);
+  }
+  const requested = url.searchParams.get('month') ?? '';
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(requested) ? requested : monthOf(nowIso());
+
+  const [salesSnap, ordersSnap, purchasesSnap, expensesSnap] = await Promise.all([
+    getDocs(collection(db, 'pos_sales')),
+    getDocs(collection(db, 'orders')),
+    getDocs(collection(db, 'purchases')),
+    getDocs(collection(db, 'expenses'))
+  ]);
+
+  const counterSales = salesSnap.docs.map((item) => {
+    const data = item.data();
+    const totals = (data.totals ?? {}) as Record<string, unknown>;
+    return {
+      id: item.id,
+      saleNumber: str(data.saleNumber),
+      createdAt: iso(data.createdAt),
+      totalPkr: num(totals.totalPkr),
+      paymentMethod: str(data.paymentMethod, 'cash'),
+      cashierEmail: strOrNull(data.cashierEmail),
+      items: ((data.items ?? []) as Record<string, unknown>[]).map((line) => ({
+        name: str(line.name),
+        quantity: num(line.quantity),
+        lineTotalPkr: num(line.lineTotalPkr)
+      }))
+    };
+  });
+
+  const paidOrders = ordersSnap.docs
+    .map((item) => orderFrom(item.id, item.data()))
+    .filter((order) => order.payment.status === 'paid')
+    .map((order) => ({
+      id: order.id,
+      orderNumber: order.orderNumber,
+      customerName: order.customer.name,
+      createdAt: order.createdAt,
+      totalPkr: order.totals.totalPkr
+    }));
+
+  const purchases = purchasesSnap.docs.map((item) => {
+    const data = item.data();
+    return {
+      id: item.id,
+      kind: 'purchase' as const,
+      category: str(data.category, 'other'),
+      supplier: strOrNull(data.supplier),
+      description: str(data.description),
+      amountPkr: num(data.amountPkr),
+      paidAt: iso(data.paidAt),
+      reference: strOrNull(data.reference),
+      note: strOrNull(data.note),
+      createdAt: iso(data.createdAt),
+      recordedByEmail: strOrNull(data.recordedByEmail)
+    };
+  });
+
+  const expenses = expensesSnap.docs.map((item) => {
+    const data = item.data();
+    return {
+      id: item.id,
+      kind: 'expense' as const,
+      category: str(data.category, 'other'),
+      supplier: strOrNull(data.supplier),
+      description: str(data.description),
+      amountPkr: num(data.amountPkr),
+      paidAt: iso(data.paidAt),
+      reference: strOrNull(data.reference),
+      note: strOrNull(data.note),
+      createdAt: iso(data.createdAt),
+      recordedByEmail: strOrNull(data.recordedByEmail)
+    };
+  });
+
+  const sum = (rows: { amountPkr: number }[]) => rows.reduce((total, row) => total + row.amountPkr, 0);
+  const sumSales = (rows: { totalPkr: number }[]) => rows.reduce((total, row) => total + row.totalPkr, 0);
+
+  const counterMonth = counterSales.filter((sale) => monthOf(sale.createdAt) === month);
+  const ordersMonth = paidOrders.filter((order) => monthOf(order.createdAt) === month);
+  const purchasesMonth = purchases.filter((row) => monthOf(row.paidAt) === month);
+  const expensesMonth = expenses.filter((row) => monthOf(row.paidAt) === month);
+
+  const counterPkr = sumSales(counterMonth);
+  const onlinePkr = sumSales(ordersMonth);
+  const purchasesPkr = sum(purchasesMonth);
+  const expensesPkr = sum(expensesMonth);
+  const salesPkr = counterPkr + onlinePkr;
+
+  const series = lastMonths(month, 6).map((key) => {
+    const monthSales =
+      sumSales(counterSales.filter((sale) => monthOf(sale.createdAt) === key)) +
+      sumSales(paidOrders.filter((order) => monthOf(order.createdAt) === key));
+    const monthPurchases = sum(purchases.filter((row) => monthOf(row.paidAt) === key));
+    const monthExpenses = sum(expenses.filter((row) => monthOf(row.paidAt) === key));
+    return {
+      month: key,
+      salesPkr: monthSales,
+      purchasesPkr: monthPurchases,
+      expensesPkr: monthExpenses,
+      netPkr: monthSales - monthPurchases - monthExpenses
+    };
+  });
+
+  const newestFirst = (a: string, b: string) => b.localeCompare(a);
+
+  return {
+    month,
+    totals: {
+      salesPkr,
+      counterPkr,
+      onlinePkr,
+      purchasesPkr,
+      expensesPkr,
+      netPkr: salesPkr - purchasesPkr - expensesPkr,
+      tickets: counterMonth.length,
+      paidOrders: ordersMonth.length
+    },
+    series,
+    purchases: [...purchasesMonth].sort((a, b) => newestFirst(a.paidAt, b.paidAt) || newestFirst(a.createdAt, b.createdAt)),
+    expenses: [...expensesMonth].sort((a, b) => newestFirst(a.paidAt, b.paidAt) || newestFirst(a.createdAt, b.createdAt)),
+    counterSales: [...counterMonth].sort((a, b) => newestFirst(a.createdAt, b.createdAt)),
+    paidOrders: [...ordersMonth].sort((a, b) => newestFirst(a.createdAt, b.createdAt))
   };
 }
 
@@ -1836,6 +2067,17 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
   // ---- Admin: overview ---------------------------------------------------
   if (path === '/api/admin/overview' && method === 'GET') {
     return overview();
+  }
+
+  // ---- Admin: finance ----------------------------------------------------
+  if (path === '/api/admin/finance' && method === 'GET') {
+    return financeSummary(url);
+  }
+  if (path === '/api/admin/purchases' && method === 'POST') {
+    return createFinanceEntry('purchase', (options.body ?? {}) as Record<string, unknown>);
+  }
+  if (path === '/api/admin/expenses' && method === 'POST') {
+    return createFinanceEntry('expense', (options.body ?? {}) as Record<string, unknown>);
   }
 
   // ---- Admin: products ---------------------------------------------------

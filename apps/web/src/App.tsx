@@ -32,6 +32,7 @@ const AdminProductEditor = lazy(() =>
   import('./pages/admin/ProductEditor').then((m) => ({ default: m.AdminProductEditor }))
 );
 const AdminPos = lazy(() => import('./pages/admin/Pos').then((m) => ({ default: m.AdminPos })));
+const AdminFinance = lazy(() => import('./pages/admin/Finance').then((m) => ({ default: m.AdminFinance })));
 const AdminOrders = lazy(() => import('./pages/admin/Orders').then((m) => ({ default: m.AdminOrders })));
 const AdminOrderDetail = lazy(() =>
   import('./pages/admin/OrderDetail').then((m) => ({ default: m.AdminOrderDetail }))
@@ -139,6 +140,7 @@ export function App() {
           <Route path="products/new" element={<AdminProductEditor />} />
           <Route path="products/:id" element={<AdminProductEditor />} />
           <Route path="pos" element={<AdminPos />} />
+          <Route path="finance" element={<AdminFinance />} />
           <Route path="orders" element={<AdminOrders />} />
           <Route path="orders/:id" element={<AdminOrderDetail />} />
           <Route path="bespoke" element={<AdminBespoke />} />

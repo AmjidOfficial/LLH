@@ -21,7 +21,9 @@ export type Permission =
   | 'users:manage'
   | 'audit:read'
   | 'tryon:admin'
-  | 'pos:price';
+  | 'pos:price'
+  | 'finance:read'
+  | 'finance:write';
 
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   customer: [],
@@ -40,7 +42,9 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'users:manage',
     'audit:read',
     'tryon:admin',
-    'pos:price'
+    'pos:price',
+    'finance:read',
+    'finance:write'
   ],
   admin: [
     'overview:read',
@@ -56,7 +60,9 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'settings:write',
     'audit:read',
     'tryon:admin',
-    'pos:price'
+    'pos:price',
+    'finance:read',
+    'finance:write'
   ],
   inventory_manager: ['overview:read', 'catalog:read', 'catalog:write', 'inventory:write', 'orders:read'],
   content_manager: ['overview:read', 'catalog:read', 'content:write', 'reviews:moderate'],
@@ -382,6 +388,68 @@ export interface Overview {
   bestSellers: { product_id: string; title: string; qty: number; value: number }[];
   recentOrders: { id: string; order_number: string; customer_name: string; total_pkr: number; status: string; created_at: string }[];
   recentAudit: { id: string; actor_email: string | null; action: string; entity: string; entity_id: string | null; created_at: string }[];
+  // Money in and out over the last 30 days. Counter sales + paid online orders
+  // count as sales; purchases are stock spend, not cost of goods.
+  finance?: { salesPkr: number; purchasesPkr: number; expensesPkr: number; netPkr: number };
+}
+
+export interface FinanceEntry {
+  id: string;
+  kind: 'purchase' | 'expense';
+  category: string;
+  supplier: string | null;
+  description: string;
+  amountPkr: number;
+  paidAt: string;
+  reference: string | null;
+  note: string | null;
+  createdAt: string;
+  recordedByEmail: string | null;
+}
+
+export interface FinanceMonthRow {
+  month: string;
+  salesPkr: number;
+  purchasesPkr: number;
+  expensesPkr: number;
+  netPkr: number;
+}
+
+export interface FinanceCounterSale {
+  id: string;
+  saleNumber: string;
+  createdAt: string;
+  totalPkr: number;
+  paymentMethod: string;
+  cashierEmail: string | null;
+  items: { name: string; quantity: number; lineTotalPkr: number }[];
+}
+
+export interface FinanceOnlineOrder {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  createdAt: string;
+  totalPkr: number;
+}
+
+export interface FinanceSummary {
+  month: string;
+  totals: {
+    salesPkr: number;
+    counterPkr: number;
+    onlinePkr: number;
+    purchasesPkr: number;
+    expensesPkr: number;
+    netPkr: number;
+    tickets: number;
+    paidOrders: number;
+  };
+  series: FinanceMonthRow[];
+  purchases: FinanceEntry[];
+  expenses: FinanceEntry[];
+  counterSales: FinanceCounterSale[];
+  paidOrders: FinanceOnlineOrder[];
 }
 
 export interface AuditEntry {

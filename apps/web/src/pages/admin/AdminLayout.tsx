@@ -20,6 +20,7 @@ const NAV: NavItem[] = [
   { to: '/admin', label: 'Overview', icon: 'grid', permission: 'overview:read', end: true },
   { to: '/admin/products', label: 'Catalogue', icon: 'box', permission: 'catalog:read' },
   { to: '/admin/pos', label: 'Point of sale', icon: 'card', permission: 'orders:write' },
+  { to: '/admin/finance', label: 'Finance', icon: 'bag', permission: 'finance:read' },
   { to: '/admin/orders', label: 'Orders', icon: 'cart', permission: 'orders:read' },
   { to: '/admin/bespoke', label: 'Bespoke', icon: 'scissors', permission: 'bespoke:read' },
   { to: '/admin/content', label: 'Content', icon: 'article', permission: 'content:write' },
@@ -33,6 +34,7 @@ const NAV: NavItem[] = [
 const ROUTE_PERMISSIONS: { prefix: string; permission: Permission }[] = [
   { prefix: '/admin/products', permission: 'catalog:read' },
   { prefix: '/admin/pos', permission: 'orders:write' },
+  { prefix: '/admin/finance', permission: 'finance:read' },
   { prefix: '/admin/orders', permission: 'orders:read' },
   { prefix: '/admin/bespoke', permission: 'bespoke:read' },
   { prefix: '/admin/content', permission: 'content:write' },
