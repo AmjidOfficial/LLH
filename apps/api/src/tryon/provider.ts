@@ -55,15 +55,16 @@ class HttpWorkerProvider implements TryonProvider {
   }
 
   available(): boolean {
-    return true;
+    // Never expose the inference route without a private shared secret.
+    return !!this.url && !!this.token;
   }
 
   unavailableReason(): string | null {
-    return null;
+    return this.available() ? null : 'The worker URL and shared token must both be configured.';
   }
 
   private headers(): Record<string, string> {
-    return this.token ? { authorization: `Bearer ${this.token}` } : {};
+    return { authorization: `Bearer ${this.token ?? ''}` };
   }
 
   async healthCheck() {
@@ -120,11 +121,13 @@ let cached: TryonProvider | null = null;
 export function tryonProvider(): TryonProvider {
   if (cached) return cached;
   const { TRYON_PROVIDER, TRYON_WORKER_URL, TRYON_WORKER_TOKEN } = process.env;
-  if (TRYON_PROVIDER === 'http' && TRYON_WORKER_URL) {
-    cached = new HttpWorkerProvider(TRYON_WORKER_URL, TRYON_WORKER_TOKEN ?? null);
+  if (TRYON_PROVIDER === 'http' && TRYON_WORKER_URL && TRYON_WORKER_TOKEN) {
+    cached = new HttpWorkerProvider(TRYON_WORKER_URL, TRYON_WORKER_TOKEN);
   } else {
     cached = new UnavailableProvider(
-      'The atelier GPU worker is not connected to this environment yet. Try-on results cannot be produced until it is.'
+      TRYON_PROVIDER === 'http'
+        ? 'The private worker URL and shared token are both required before inference can be enabled.'
+        : 'The atelier GPU worker is not connected to this environment yet. Try-on results cannot be produced until it is.'
     );
   }
   return cached;
