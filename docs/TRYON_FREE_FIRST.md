@@ -13,6 +13,22 @@ Keep the customer-facing LLH Try-On Studio free to use, avoid paid third-party i
 - Worker bearer-token protection, image validation and a model-adapter interface
 - The worker deliberately has no model weights and returns an honest unavailable state until a valid model is configured
 
+## Check whether the LLH computer has a suitable GPU
+
+On Windows, open PowerShell in the repository and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\check-llh-gpu.ps1
+```
+
+Or run `nvidia-smi` directly. On Linux, run:
+
+```bash
+bash scripts/check-llh-gpu.sh
+```
+
+The report lists the graphics adapter and, when available, NVIDIA GPU memory. An NVIDIA GPU with around 8 GB VRAM is a starting point for local FASHN VTON testing, not a guarantee. The exact driver, CUDA, model and image size must also be tested. The check script only reads hardware information and does not install anything.
+
 ## Free-first operating model
 
 ### Development and acceptance testing
@@ -29,7 +45,7 @@ Keep the customer-facing LLH Try-On Studio free to use, avoid paid third-party i
 - The customer app/PWA remains free.
 - No customer API key is required.
 - The LLH API owns authentication, consent, rate limits, queue state and retention.
-- The model worker stays private and is called only by the LLH API.
+- The model worker stays private and is called only by the LLH API. Inference fails closed unless a long random shared token is set on both services.
 - A generated image must be labelled as an AI visualisation, not a fit guarantee.
 - The customer can delete their job and photo. Automatic expiry remains enabled.
 
