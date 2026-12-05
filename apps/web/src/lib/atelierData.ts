@@ -1257,7 +1257,10 @@ async function changeOrderStatus(id: string, body: Record<string, unknown>) {
           : null;
     const timeline = [...existing.timeline, { status, note, at }];
 
-    const productWrites: { ref: DocumentReference; data: Record<string, unknown> }[] = [];
+    const productWrites = new Map<string, {
+      ref: DocumentReference;
+      data: { variants: AdminVariant[]; stock: AdminProduct['stock']; updatedAt: string };
+    }>();
     const movements: Record<string, unknown>[] = [];
 
     if (direction) {
@@ -1282,6 +1285,8 @@ async function changeOrderStatus(id: string, body: Record<string, unknown>) {
           return;
         }
         const product = productFromDoc(productSnapshot.id, (productSnapshot.data() ?? {}) as DocumentData);
+        const pendingWrite = productWrites.get(product.id);
+        const currentStock = pendingWrite?.data.stock ?? product.stock;
         const variants = pendingWrite?.data.variants ?? product.variants ?? [];
         const variant = variantId ? variants.find((row) => row.id === variantId) ?? null : null;
 
@@ -1298,8 +1303,8 @@ async function changeOrderStatus(id: string, body: Record<string, unknown>) {
               null
             );
           }
-          if (!variant && product.stock.quantity < quantity) {
-            throw new ApiError(409, 'out_of_stock', `Only ${product.stock.quantity} left of ${product.title}.`, null);
+          if (!variant && currentStock.quantity < quantity) {
+            throw new ApiError(409, 'out_of_stock', `Only ${currentStock.quantity} left of ${product.title}.`, null);
           }
         } else if (!product.stock.isPublic && !variant) {
           return;
@@ -1310,23 +1315,21 @@ async function changeOrderStatus(id: string, body: Record<string, unknown>) {
           ? variants.map((row) => {
               if (row.id !== variant.id) return row;
               const next = row.stockQuantity + delta;
-              return {
-                ...row,
-                stockQuantity: next,
-                stockStatus: next <= 0 ? 'out_of_stock' : next <= 5 ? 'low_stock' : 'in_stock'
-              };
+              const nextVariantStatus: StockStatus =
+                next <= 0 ? 'out_of_stock' : next <= 5 ? 'low_stock' : 'in_stock';
+              return { ...row, stockQuantity: next, stockStatus: nextVariantStatus };
             })
           : variants;
-        const nextQuantity = product.stock.quantity + delta;
+        const nextQuantity = currentStock.quantity + delta;
         const nextStatus: StockStatus =
           nextQuantity <= 0 ? 'out_of_stock' : nextQuantity <= 5 ? 'low_stock' : 'in_stock';
 
-        productWrites.push({
+        productWrites.set(product.id, {
           ref: refs[index],
           data: {
             variants: nextVariants,
             stock: {
-              ...product.stock,
+              ...currentStock,
               quantity: nextQuantity,
               status: nextStatus,
               label: stockLabel(nextStatus)
@@ -1361,7 +1364,7 @@ async function changeOrderStatus(id: string, body: Record<string, unknown>) {
     if (trackId) {
       tx.update(doc(db, 'order_tracking', trackId), { status, timeline, updatedAt: at });
     }
-    for (const write of productWrites) tx.update(write.ref, write.data);
+    for (const write of productWrites.values()) tx.update(write.ref, write.data);
     for (const movement of movements) {
       tx.set(doc(collection(db, 'inventory_movements')), movement);
     }
@@ -1746,12 +1749,12 @@ async function recordPosSale(body: Record<string, unknown>) {
       }
       const pendingWrite = writes.get(product.id);
       const currentStock = pendingWrite?.data.stock ?? product.stock;
+      const variants = pendingWrite?.data.variants ?? product.variants ?? [];
       const tracksStock = product.stock.isPublic;
       if (tracksStock && (currentStock.status === 'out_of_stock' || currentStock.status === 'sold')) {
         throw new ApiError(409, 'out_of_stock', `${product.title} is marked out of stock.`, null);
       }
 
-      const variants = product.variants ?? [];
       const variantId = strOrNull(line.variantId);
       let variant: AdminVariant | null = null;
       if (variants.length > 0) {
@@ -1803,11 +1806,9 @@ async function recordPosSale(body: Record<string, unknown>) {
           ? variants.map((row) => {
               if (row.id !== variantId) return row;
               const next = row.stockQuantity - quantity;
-              return {
-                ...row,
-                stockQuantity: next,
-                stockStatus: next <= 0 ? 'out_of_stock' : next <= 5 ? 'low_stock' : 'in_stock'
-              };
+              const nextVariantStatus: StockStatus =
+                next <= 0 ? 'out_of_stock' : next <= 5 ? 'low_stock' : 'in_stock';
+              return { ...row, stockQuantity: next, stockStatus: nextVariantStatus };
             })
           : variants;
         const nextQuantity = currentStock.quantity - quantity;
