@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../../lib/api';
 import { useApi } from '../../lib/useApi';
 import { useAuth } from '../../context/AuthContext';
@@ -74,7 +74,11 @@ function EntryTable({ rows, kind }: { rows: FinanceEntry[]; kind: 'purchase' | '
 export function AdminFinance() {
   const { user } = useAuth();
   const { notify } = useToast();
-  const [month, setMonth] = useState(monthNow());
+  const [searchParams] = useSearchParams();
+  const requestedMonth = searchParams.get('month');
+  const [month, setMonth] = useState(
+    requestedMonth && /^\d{4}-\d{2}$/.test(requestedMonth) ? requestedMonth : monthNow()
+  );
   const [tab, setTab] = useState<Tab>('purchases');
   const [busy, setBusy] = useState(false);
 

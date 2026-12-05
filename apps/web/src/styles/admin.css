@@ -582,6 +582,30 @@ summary.admin-link::-webkit-details-marker {
   letter-spacing: 0.06em;
   color: var(--muted);
 }
+.period-switch {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+}
+.period-switch button {
+  border: 0;
+  background: transparent;
+  padding: 0.4rem 0.65rem;
+  font: inherit;
+  font-size: var(--fs-xs);
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  cursor: pointer;
+}
+.period-switch button + button {
+  border-left: 1px solid var(--line);
+}
+.period-switch button:hover {
+  color: var(--ink);
+}
+.period-switch button.is-on {
+  background: var(--ink);
+  color: var(--paper);
+}
 .exec-live__dot {
   width: 7px;
   height: 7px;
@@ -606,10 +630,25 @@ summary.admin-link::-webkit-details-marker {
   font-size: var(--fs-xs);
   color: var(--muted);
 }
-.chart-legend span {
+.chart-legend span,
+.chart-legend__toggle {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
+}
+.chart-legend__toggle {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+}
+.chart-legend__toggle:hover {
+  color: var(--ink);
+}
+.chart-legend__toggle.is-off {
+  opacity: 0.4;
 }
 .chart-dot {
   width: 9px;
@@ -627,6 +666,49 @@ summary.admin-link::-webkit-details-marker {
   max-width: 900px;
   height: auto;
   overflow: visible;
+}
+.exec-chart__plot {
+  position: relative;
+}
+.chart-tip {
+  position: absolute;
+  top: 0;
+  transform: translate(-50%, -8%);
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.45rem 0.6rem;
+  background: #2b160f;
+  color: #f7f1e6;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.6);
+  z-index: 2;
+}
+.chart-tip strong {
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.chart-tip span {
+  color: rgba(247, 241, 230, 0.82);
+}
+.chart-bar {
+  transition: opacity 0.15s ease;
+}
+.chart-month--link {
+  cursor: pointer;
+}
+.chart-month--link:focus {
+  outline: none;
+}
+.chart-month--link:hover .chart-bar,
+.chart-month--link:focus-visible .chart-bar {
+  opacity: 0.82;
+}
+.chart-month--link:focus-visible .chart-axis {
+  fill: var(--ink);
+  font-weight: 600;
 }
 .chart-svg text {
   font-family: var(--sans);
@@ -672,6 +754,18 @@ summary.admin-link::-webkit-details-marker {
 .donut__track { stroke: var(--cream); }
 .donut__online { stroke: var(--brass); }
 .donut__counter { stroke: var(--cognac); }
+.donut__slice--link {
+  cursor: pointer;
+}
+.donut__slice--link:focus {
+  outline: none;
+}
+.donut__slice--link:hover circle {
+  opacity: 0.84;
+}
+.donut__slice--link:focus-visible circle {
+  stroke-width: 30;
+}
 .donut__total {
   font-family: var(--serif);
   font-size: 24px;

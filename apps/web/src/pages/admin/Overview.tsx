@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useApi } from '../../lib/useApi';
 import type { Overview } from '../../lib/types';
 import { can, type Permission } from '../../lib/types';
@@ -28,9 +28,22 @@ interface Department {
   metric: string;
 }
 
+const PERIODS = [7, 30, 90] as const;
+
 export function AdminOverview() {
   const { user } = useAuth();
-  const { data, loading, error, reload } = useApi<Overview>('/api/admin/overview');
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedDays = Number(searchParams.get('days'));
+  const days = (PERIODS as readonly number[]).includes(requestedDays) ? requestedDays : 30;
+  const { data, loading, error, reload } = useApi<Overview>(`/api/admin/overview?days=${days}`, [days]);
+
+  const chooseDays = (value: number) => {
+    const next = new URLSearchParams(searchParams);
+    if (value === 30) next.delete('days');
+    else next.set('days', String(value));
+    setSearchParams(next, { replace: true });
+  };
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -93,6 +106,19 @@ export function AdminOverview() {
       lead="Live figures from the atelier database — no placeholder analytics. Online revenue counts only orders marked paid; counter figures come from completed POS tickets."
       actions={
         <div className="row">
+          <div className="period-switch" role="group" aria-label="Overview period">
+            {PERIODS.map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={days === value ? 'is-on' : undefined}
+                aria-pressed={days === value}
+                onClick={() => chooseDays(value)}
+              >
+                {value}d
+              </button>
+            ))}
+          </div>
           <span className="exec-live">
             <span className="exec-live__dot" aria-hidden="true" />
             Live · refreshes every minute
@@ -117,7 +143,7 @@ export function AdminOverview() {
           to={canOrders ? '/admin/orders' : undefined}
         />
         <StatCard
-          label="Paid revenue · 30 days"
+          label={`Paid revenue · ${days} days`}
           value={pkr(online30)}
           note={`${data.orders.last30Days.orders} orders · all-time ${pkr(data.orders.paidRevenuePkr)}`}
           tone="ok"
@@ -137,7 +163,7 @@ export function AdminOverview() {
         />
         {pos && (
           <StatCard
-            label="Counter sales · 30 days"
+            label={`Counter sales · ${days} days`}
             value={pkr(counter30)}
             note={`${pos.sales} tickets · all-time ${pkr(pos.revenuePkr)}`}
             tone={pos.sales > 0 ? 'ok' : 'plain'}
@@ -147,14 +173,14 @@ export function AdminOverview() {
         {data.finance && (
           <>
             <StatCard
-              label="Purchases · 30 days"
+              label={`Purchases · ${days} days`}
               value={pkr(data.finance.purchasesPkr)}
               note={`Expenses ${pkr(data.finance.expensesPkr)}`}
               tone={data.finance.purchasesPkr > 0 ? 'warn' : 'plain'}
               to="/admin/finance"
             />
             <StatCard
-              label="Net cash · 30 days"
+              label={`Net cash · ${days} days`}
               value={pkr(data.finance.netPkr)}
               note="Sales − purchases − expenses"
               tone={data.finance.netPkr < 0 ? 'danger' : data.finance.netPkr > 0 ? 'ok' : 'plain'}
@@ -198,11 +224,19 @@ export function AdminOverview() {
                 )
               }
             />
-            <CashFlowChart series={data.series} showCosts={!!data.finance} />
+            <CashFlowChart
+              series={data.series}
+              showCosts={!!data.finance}
+              onMonth={
+                can(user?.role, 'finance:read')
+                  ? (month) => navigate(`/admin/finance?month=${month}`)
+                  : undefined
+              }
+            />
           </section>
           <section className="panel panel--pad admin-panel">
             <PanelTitle
-              title="Revenue mix · 30 days"
+              title={`Revenue mix · ${days} days`}
               side={
                 canOrders ? (
                   <Link to="/admin/orders" className="link">
@@ -211,7 +245,13 @@ export function AdminOverview() {
                 ) : undefined
               }
             />
-            <RevenueMixDonut onlinePkr={online30} counterPkr={counter30} />
+            <RevenueMixDonut
+              onlinePkr={online30}
+              counterPkr={counter30}
+              caption={`PKR · ${days} days`}
+              onOnline={canOrders ? () => navigate('/admin/orders') : undefined}
+              onCounter={can(user?.role, 'finance:read') ? () => navigate('/admin/finance') : undefined}
+            />
           </section>
         </div>
       )}

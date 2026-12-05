@@ -805,9 +805,11 @@ async function importCatalogue(): Promise<{ imported: number; skipped: number; t
   return { imported: titles.length, skipped, titles };
 }
 
-async function overview() {
+async function overview(url: URL) {
   const role = await currentRole();
   const financeAllowed = can(role, 'finance:read');
+  const requestedDays = Number(url.searchParams.get('days'));
+  const days = Number.isInteger(requestedDays) && requestedDays >= 7 && requestedDays <= 365 ? requestedDays : 30;
   const [orders, products, reviews, bespoke, users, sales, audit] = await Promise.all([
     getDocs(collection(db, 'orders')),
     loadAllProducts(),
@@ -827,7 +829,7 @@ async function overview() {
   const reviewRows = reviews.docs.map((item) => reviewFrom(item.id, item.data()));
   const bespokeRows = bespoke.docs.map((item) => bespokeFrom(item.id, item.data()));
   const paid = orderRows.filter((order) => order.payment.status === 'paid');
-  const since = Date.now() - 30 * 24 * 3600 * 1000;
+  const since = Date.now() - days * 24 * 3600 * 1000;
 
   const sellerMap = new Map<string, { product_id: string; title: string; qty: number; value: number }>();
   const addSeller = (productId: string, title: string, qty: number, value: number) => {
@@ -2114,7 +2116,7 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
 
   // ---- Admin: overview ---------------------------------------------------
   if (path === '/api/admin/overview' && method === 'GET') {
-    return overview();
+    return overview(url);
   }
 
   // ---- Admin: finance ----------------------------------------------------
