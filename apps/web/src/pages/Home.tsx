@@ -219,7 +219,7 @@ export function HomePage() {
       <section className="llh-market" aria-label="Made in Pakistan, delivered worldwide">
         <div className="wrap llh-market__inner">
           <p className="llh-market__origin">
-            <strong>MADE IN PAKISTAN.</strong>
+            <strong>Made in Pakistan.</strong>
             <span>
               From Pakistan to the World: We proudly serve customers in UAE, Saudi Arabia, Qatar and
               worldwide.

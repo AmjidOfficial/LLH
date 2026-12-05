@@ -152,6 +152,7 @@ export function CustomBuilder({ preset }: { preset?: BuilderPreset | null }) {
             {MEASUREMENT_FIELDS.map((field) => (
               <label key={field.key} className="llh-field">
                 <span>{field.label}</span>
+                <small id={`m-${field.key}`}>{field.hint}</small>
                 <span className="llh-field__input">
                   <input
                     inputMode="numeric"
@@ -162,7 +163,6 @@ export function CustomBuilder({ preset }: { preset?: BuilderPreset | null }) {
                   />
                   <span aria-hidden="true">cm</span>
                 </span>
-                <small id={`m-${field.key}`}>{field.hint}</small>
               </label>
             ))}
           </div>
@@ -211,6 +211,22 @@ export function CustomBuilder({ preset }: { preset?: BuilderPreset | null }) {
             />
           </label>
         </fieldset>
+
+        <div className="llh-builder__submit">
+          <a
+            className="llh-btn llh-btn--gold"
+            href={waLink(brief)}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            <Icon name="whatsapp" size={16} />
+            Send inquiry on WhatsApp
+          </a>
+          <a className="llh-btn llh-btn--outline" href={mailLink(`Custom jacket brief — ${styleTitle}`, brief)}>
+            <Icon name="mail" size={16} />
+            Email the atelier
+          </a>
+        </div>
       </form>
 
       <aside className="llh-builder__summary" aria-label="Custom jacket summary">
@@ -250,19 +266,8 @@ export function CustomBuilder({ preset }: { preset?: BuilderPreset | null }) {
         </dl>
 
         <div className="llh-builder__actions">
-          <button type="button" className="llh-btn llh-btn--gold" onClick={async () => setCopied(await copyText(brief))}>
-            {copied ? <Icon name="check" size={16} /> : null}
-            {copied ? 'Brief copied' : 'Copy summary'}
-          </button>
           <a
-            className="llh-btn llh-btn--outline"
-            href={mailLink(`Custom jacket brief — ${styleTitle}`, brief)}
-          >
-            <Icon name="mail" size={16} />
-            Email the atelier
-          </a>
-          <a
-            className="llh-btn llh-btn--outline"
+            className="llh-btn llh-btn--gold"
             href={waLink(brief)}
             target="_blank"
             rel="noreferrer noopener"
@@ -270,6 +275,21 @@ export function CustomBuilder({ preset }: { preset?: BuilderPreset | null }) {
             <Icon name="whatsapp" size={16} />
             Send on WhatsApp
           </a>
+          <a
+            className="llh-btn llh-btn--outline"
+            href={mailLink(`Custom jacket brief — ${styleTitle}`, brief)}
+          >
+            <Icon name="mail" size={16} />
+            Email the atelier
+          </a>
+          <button
+            type="button"
+            className="llh-btn llh-btn--outline llh-builder__copy"
+            onClick={async () => setCopied(await copyText(brief))}
+          >
+            {copied ? <Icon name="check" size={16} /> : null}
+            {copied ? 'Brief copied' : 'Copy summary'}
+          </button>
         </div>
         <p className="llh-builder__hint" role="status">
           {copied

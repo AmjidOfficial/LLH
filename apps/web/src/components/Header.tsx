@@ -97,11 +97,6 @@ export function Header() {
             ))}
           </nav>
           <div className="nav__actions">
-            {user && isStaff(user.role) && (
-              <Link to="/admin" className="btn btn--ghost btn--sm" style={{ marginRight: '0.3rem' }}>
-                Admin
-              </Link>
-            )}
             <button
               type="button"
               className="icon-btn"
@@ -229,7 +224,6 @@ export function Header() {
               Bag ({count})
             </button>
             <Link to="/bespoke">Bespoke studio</Link>
-            {user && isStaff(user.role) && <Link to="/admin">Atelier admin</Link>}
             <a href={whatsappLink(whatsapp)} target="_blank" rel="noreferrer noopener">
               WhatsApp the atelier
             </a>

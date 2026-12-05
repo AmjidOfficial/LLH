@@ -28,7 +28,7 @@ export function Footer() {
   const year = new Date().getFullYear();
   const staff = !!user && isStaff(user.role);
   const adminTo = staff ? '/admin' : '/account';
-  const adminLabel = staff ? 'Admin panel' : user ? 'Your account' : 'Owner login';
+  const adminLabel = staff ? 'Admin panel' : user ? 'Your account' : 'Staff sign in';
 
   return (
     <footer className="footer grain">
@@ -52,10 +52,9 @@ export function Footer() {
         <div className="footer__utility">
           <Link
             to={adminTo}
-            className={`footer__admin${staff ? ' is-on' : ''}`}
-            aria-label={staff ? 'Open the admin panel' : 'Owner login'}
+            className="footer__admin"
+            aria-label={staff ? 'Open the admin panel' : 'Staff sign in'}
           >
-            <span className="footer__dot" aria-hidden="true" />
             {adminLabel}
           </Link>
           <span className="footer__copy">
@@ -64,19 +63,29 @@ export function Footer() {
         </div>
       </div>
       <div className="wrap footer__contact">
-        <span className="footer__contact-note">Made in Pakistan · Delivering worldwide</span>
-        <div className="footer__contact-links">
-          <a href={telHref(phone)}>PK {phone}</a>
+        <div className="footer__contact-group">
+          <span className="footer__contact-label">Pakistan</span>
+          <a href={telHref(phone)}>{phone}</a>
           <a href={telHref(phoneAlt)}>{phoneAlt}</a>
-          <a href={telHref(phoneUae)}>UAE {phoneUae}</a>
+        </div>
+        <div className="footer__contact-group">
+          <span className="footer__contact-label">UAE</span>
+          <a href={telHref(phoneUae)}>{phoneUae}</a>
           <a href={whatsappLink(whatsappUae)} target="_blank" rel="noreferrer noopener">
-            UAE WhatsApp
-          </a>
-          <a href={`mailto:${email}`}>{email}</a>
-          <a href={facebook} target="_blank" rel="noreferrer noopener">
-            <Icon name="facebook" size={14} /> Facebook
+            <Icon name="whatsapp" size={13} /> WhatsApp
           </a>
         </div>
+        <div className="footer__contact-group">
+          <span className="footer__contact-label">Email</span>
+          <a href={`mailto:${email}`}>{email}</a>
+        </div>
+        <div className="footer__contact-group">
+          <span className="footer__contact-label">Follow</span>
+          <a href={facebook} target="_blank" rel="noreferrer noopener">
+            <Icon name="facebook" size={13} /> Facebook
+          </a>
+        </div>
+        <p className="footer__contact-note">Made in Pakistan · Delivering worldwide</p>
       </div>
     </footer>
   );
