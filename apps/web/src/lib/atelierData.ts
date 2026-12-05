@@ -29,6 +29,7 @@ import {
   uploadBytes
 } from 'firebase/storage';
 import {
+  can,
   OWNER_EMAIL,
   STAFF_ROLES,
   type AdminBespoke,
@@ -176,6 +177,14 @@ async function requireUser(): Promise<NonNullable<typeof firebaseAuth.currentUse
   return user;
 }
 
+async function currentRole(): Promise<Role> {
+  const user = firebaseAuth.currentUser;
+  if (!user) return 'customer';
+  const token = await claims();
+  const data = await readUserDoc(user.uid);
+  return userFrom(user, data, typeof token.role === 'string' ? token.role : undefined).role;
+}
+
 function toApiError(error: unknown, path: string): ApiError {
   if (error instanceof ApiError) return error;
   const code =
@@ -271,7 +280,8 @@ function productFromDoc(id: string, data: DocumentData): AdminProduct {
     updatedAt: iso(data.updatedAt),
     variants: Array.isArray(data.variants)
       ? (data.variants as Record<string, unknown>[]).map((variant, index) => variantFrom(variant, index))
-      : []
+      : [],
+    origin: 'inventory'
   };
 }
 
@@ -281,7 +291,8 @@ function staticAdmin(product: PublicProduct): AdminProduct {
     categoryId: null,
     archivedAt: null,
     updatedAt: '',
-    variants: []
+    variants: [],
+    origin: 'catalogue'
   };
 }
 
@@ -353,7 +364,8 @@ function productWrite(id: string, body: Record<string, unknown>, base: AdminProd
     createdAt: base?.createdAt || nowIso(),
     archivedAt: base?.archivedAt ?? null,
     updatedAt: nowIso(),
-    variants
+    variants,
+    origin: base?.origin ?? 'inventory'
   };
 }
 
@@ -761,6 +773,36 @@ async function adminProducts(url: URL): Promise<{ items: AdminProduct[] }> {
   }
   items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   return { items };
+}
+
+async function importCatalogue(): Promise<{ imported: number; skipped: number; titles: string[] }> {
+  if (!can(await currentRole(), 'catalog:write')) {
+    throw new ApiError(403, 'forbidden', 'Your role cannot change the catalogue.', null);
+  }
+  const at = nowIso();
+  const titles: string[] = [];
+  let skipped = 0;
+  for (const item of STATIC_PRODUCTS) {
+    const ref = doc(db, 'products', item.id);
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      skipped += 1;
+      continue;
+    }
+    const fields: Record<string, unknown> = { ...item };
+    delete fields.origin;
+    await setDoc(ref, {
+      ...fields,
+      categoryId: item.category ? `static-${item.gender}-${item.category.slug}` : null,
+      importedFrom: 'catalogue',
+      createdAt: at,
+      updatedAt: at,
+      _ts: serverTimestamp()
+    });
+    titles.push(item.title);
+  }
+  await audit('catalogue.imported', 'product', null, { imported: titles.length, skipped, titles });
+  return { imported: titles.length, skipped, titles };
 }
 
 async function overview() {
@@ -1362,6 +1404,7 @@ async function uploadImage(id: string, body: FormData, folder: 'product_images' 
 
 async function recordPosSale(body: Record<string, unknown>) {
   const fbUser = await requireUser();
+  const mayOverridePrice = can(await currentRole(), 'pos:price');
   const lines = (Array.isArray(body.items) ? body.items : []) as Record<string, unknown>[];
   if (lines.length === 0) throw new ApiError(400, 'empty_sale', 'Add at least one piece to the sale.', null);
   if (lines.length > 40) throw new ApiError(400, 'too_many_lines', 'Split this sale into smaller tickets.', null);
@@ -1401,6 +1444,7 @@ async function recordPosSale(body: Record<string, unknown>) {
 
     const writes: { ref: typeof refs[number]; data: Record<string, unknown> }[] = [];
     const movements: Record<string, unknown>[] = [];
+    const priceOverrides: { productId: string; size: string | null; cataloguePkr: number | null; chargedPkr: number }[] = [];
 
     lines.forEach((line, index) => {
       const snapshot = snapshots[index];
@@ -1412,8 +1456,11 @@ async function recordPosSale(body: Record<string, unknown>) {
       if (product.status !== 'active') {
         throw new ApiError(409, 'inactive_product', `${product.title} has been archived.`, null);
       }
-      if (product.price.status !== 'fixed' || product.price.amountPkr === null) {
-        throw new ApiError(409, 'not_sellable', `${product.title} is a quoted piece and cannot be sold at the counter.`, null);
+      if (product.price.status === 'sold') {
+        throw new ApiError(409, 'sold', `${product.title} is marked sold and cannot be rung up again.`, null);
+      }
+      if (product.price.status !== 'fixed' && !mayOverridePrice) {
+        throw new ApiError(409, 'not_sellable', `${product.title} is a quoted piece. Only the owner or an admin can set its price at the counter.`, null);
       }
       if (!product.stock.isPublic) {
         throw new ApiError(409, 'stock_untracked', `${product.title} does not track stock. Add stock in Catalogue first.`, null);
@@ -1441,8 +1488,31 @@ async function recordPosSale(body: Record<string, unknown>) {
         throw new ApiError(409, 'out_of_stock', `Only ${product.stock.quantity} left of ${product.title}.`, null);
       }
 
-      const unitPrice = variant?.pricePkr ?? product.price.amountPkr;
-      if (unitPrice === null) throw new ApiError(409, 'no_price', `${product.title} has no fixed price.`, null);
+      const cataloguePrice = variant?.pricePkr ?? product.price.amountPkr;
+      const requestedPrice = numOrNull(line.unitPricePkr);
+      let unitPrice: number;
+      if (requestedPrice !== null) {
+        if (!mayOverridePrice) {
+          throw new ApiError(403, 'price_forbidden', 'Only the owner or an admin can change the selling price. Set the price in Catalogue instead.', null);
+        }
+        if (!Number.isFinite(requestedPrice) || requestedPrice <= 0) {
+          throw new ApiError(400, 'invalid_price', `Enter a selling price for ${product.title}.`, null);
+        }
+        unitPrice = Math.round(requestedPrice);
+        if (unitPrice !== cataloguePrice) {
+          priceOverrides.push({
+            productId: product.id,
+            size: variant?.size ?? null,
+            cataloguePkr: cataloguePrice,
+            chargedPkr: unitPrice
+          });
+        }
+      } else {
+        if (cataloguePrice === null) {
+          throw new ApiError(409, 'no_price', `${product.title} is priced on request. Enter the agreed price.`, null);
+        }
+        unitPrice = cataloguePrice;
+      }
       const lineTotal = unitPrice * quantity;
       subtotal += lineTotal;
 
@@ -1517,7 +1587,7 @@ async function recordPosSale(body: Record<string, unknown>) {
       action: 'pos.sale',
       entity: 'pos_sale',
       entityId: saleRef.id,
-      details: { saleNumber, totalPkr, items: saleItems.length, paymentMethod },
+      details: { saleNumber, totalPkr, items: saleItems.length, paymentMethod, priceOverrides },
       actorEmail: fbUser.email ?? null,
       actorUid: fbUser.uid,
       ip: null,
@@ -1779,6 +1849,9 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
     await setDoc(created, product);
     await audit('product.created', 'product', created.id, { title: product.title });
     return { product };
+  }
+  if (path === '/api/admin/catalogue/import' && method === 'POST') {
+    return importCatalogue();
   }
   const productAction = path.match(/^\/api\/admin\/products\/([^/]+)\/(archive|restore)$/);
   if (productAction && method === 'POST') {

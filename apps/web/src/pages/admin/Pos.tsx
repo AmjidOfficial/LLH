@@ -3,12 +3,13 @@ import { api, errorMessage } from '../../lib/api';
 import { useApi } from '../../lib/useApi';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { can } from '../../lib/types';
 import type { AdminProduct, AdminVariant, PublicProduct } from '../../lib/types';
 import { humanise, pkr, dateTime } from '../../lib/format';
 import { ErrorPanel, LoadingBlock } from '../../components/ui';
 import { Icon } from '../../components/Icons';
 import { AdminPage } from './AdminUI';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 
 interface CartLine {
   key: string;
@@ -53,13 +54,17 @@ const PAYMENT_LABELS: Record<string, string> = {
   bank_transfer: 'Bank transfer'
 };
 
-const sellable = (product: AdminProduct) =>
-  !product.id.startsWith('static-') &&
-  product.status === 'active' &&
-  product.price.status === 'fixed' &&
-  product.price.amountPkr !== null &&
+const inInventory = (product: AdminProduct) =>
+  product.origin === 'inventory' && product.status === 'active';
+
+const tracked = (product: AdminProduct) =>
   product.stock.isPublic &&
-  product.stock.quantity > 0;
+  (product.variants && product.variants.length > 0
+    ? product.variants.some((variant) => variant.stockQuantity > 0)
+    : product.stock.quantity > 0);
+
+const priced = (product: AdminProduct) =>
+  product.price.status === 'fixed' && product.price.amountPkr !== null;
 
 function variantsOf(product: AdminProduct): AdminVariant[] {
   return product.variants ?? [];
@@ -83,12 +88,29 @@ export function AdminPos() {
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<SaleReceipt | null>(null);
 
+  const canPrice = can(user?.role, 'pos:price');
+
   const { data, loading, error, reload } = useApi<{ items: AdminProduct[] }>('/api/admin/products?status=active');
+
+  const inventory = useMemo(
+    () => (data?.items ?? []).filter(inInventory),
+    [data]
+  );
+
+  const catalogueOnly = useMemo(
+    () => (data?.items ?? []).filter((product) => product.origin === 'catalogue' && product.status === 'active'),
+    [data]
+  );
+
+  const blocked = useMemo(
+    () => inventory.filter((product) => !tracked(product) || (!priced(product) && !canPrice)),
+    [inventory, canPrice]
+  );
 
   const products = useMemo(() => {
     const term = query.trim().toLowerCase();
-    return (data?.items ?? [])
-      .filter(sellable)
+    return inventory
+      .filter((product) => tracked(product) && (priced(product) || canPrice))
       .filter((product) =>
         !term
           ? true
@@ -98,7 +120,19 @@ export function AdminPos() {
               .includes(term)
       )
       .sort((a, b) => a.title.localeCompare(b.title));
-  }, [data, query]);
+  }, [inventory, query, canPrice]);
+
+  const blockedVisible = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return blocked.filter((product) =>
+      !term
+        ? true
+        : [product.title, product.sku, product.category?.name ?? '', product.colour ?? '']
+            .join(' ')
+            .toLowerCase()
+            .includes(term)
+    );
+  }, [blocked, query]);
 
   const subtotal = cart.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
   const discountPkr = Math.max(0, Math.min(Math.floor(Number(discount) || 0), subtotal));
@@ -114,7 +148,15 @@ export function AdminPos() {
   }
 
   function addLine(product: AdminProduct, variant: AdminVariant | null) {
-    if (product.price.amountPkr === null) return;
+    if (product.price.status === 'sold') {
+      notify('That piece is marked sold.', 'error');
+      return;
+    }
+    if (!priced(product) && !canPrice) return;
+    if (!tracked(product)) {
+      notify('Set stock for this piece in Catalogue before selling it.', 'error');
+      return;
+    }
     const variantId = variant?.id ?? null;
     const key = `${product.id}:${variantId ?? 'default'}`;
     const available = variant ? variant.stockQuantity : product.stock.quantity;
@@ -165,6 +207,11 @@ export function AdminPos() {
     );
   }
 
+  function updateLinePrice(key: string, raw: string) {
+    const value = Math.max(0, Math.floor(Number(raw.replace(/[^\d]/g, '')) || 0));
+    setCart((current) => current.map((line) => (line.key === key ? { ...line, unitPrice: value } : line)));
+  }
+
   function resetSale() {
     setCart([]);
     setDiscount('');
@@ -175,13 +222,18 @@ export function AdminPos() {
 
   async function completeSale() {
     if (cart.length === 0) return;
+    if (cart.some((line) => line.unitPrice <= 0)) {
+      notify('Enter a selling price for every line before completing the sale.', 'error');
+      return;
+    }
     setBusy(true);
     try {
       const payload = {
         items: cart.map((line) => ({
           productId: line.productId,
           variantId: line.variantId,
-          quantity: line.quantity
+          quantity: line.quantity,
+          ...(canPrice ? { unitPricePkr: line.unitPrice } : {})
         })),
         paymentMethod,
         discountPkr,
@@ -306,11 +358,26 @@ export function AdminPos() {
             </div>
 
             {products.length === 0 ? (
-              <p className="hint pos-empty">
-                No fixed-price pieces with tracked stock match this search. Pieces added from the
-                bundled catalogue need a real Firestore record (add stock and a price in Catalogue)
-                before they can be sold at the counter.
-              </p>
+              <div className="hint pos-empty">
+                {inventory.length === 0 && catalogueOnly.length > 0 ? (
+                  <>
+                    <p>
+                      The boutique inventory is empty. The storefront still shows {catalogueOnly.length}{' '}
+                      catalogue pieces from bundled display data, which have no stock ledger to deduct from.
+                    </p>
+                    <p>
+                      Import them in <Link to="/admin/products">Catalogue</Link> (button “Import catalogue
+                      pieces”), then set each piece’s price and stock. Until then nothing can be rung up.
+                    </p>
+                  </>
+                ) : query.trim() ? (
+                  <p>No piece matches this search.</p>
+                ) : blockedVisible.length > 0 ? (
+                  <p>Nothing is ready to sell yet — finish the setup below.</p>
+                ) : (
+                  <p>No pieces in the boutique inventory yet.</p>
+                )}
+              </div>
             ) : (
               <ul className="pos-grid">
                 {products.map((product) => {
@@ -337,7 +404,7 @@ export function AdminPos() {
                           <strong>{product.title}</strong>
                           <span className="admin-table-sub mono">{product.sku}</span>
                           <span className="pos-card__meta">
-                            <span>{pkr(product.price.amountPkr)}</span>
+                            <span>{priced(product) ? pkr(product.price.amountPkr) : 'Price on request'}</span>
                             <span className={`chip chip--${product.stock.status === 'in_stock' ? 'ok' : 'warn'}`}>
                               {stockNote(product)}
                             </span>
@@ -368,6 +435,48 @@ export function AdminPos() {
                 })}
               </ul>
             )}
+
+            {blockedVisible.length > 0 && (
+              <div className="pos-blocked">
+                <p className="hint">Waiting on stock or a price — finish these in Catalogue:</p>
+                <ul className="pos-grid">
+                  {blockedVisible.map((product) => (
+                    <li key={product.id} className="pos-card is-blocked">
+                      <div className="pos-card__main">
+                        <span className="admin-thumb">
+                          {product.images[0] ? (
+                            <img src={product.images[0].url} alt="" />
+                          ) : (
+                            <span className="tiny">No image</span>
+                          )}
+                        </span>
+                        <span className="pos-card__body">
+                          <strong>{product.title}</strong>
+                          <span className="admin-table-sub mono">{product.sku}</span>
+                          <span className="pos-card__meta">
+                            <span>{priced(product) ? pkr(product.price.amountPkr) : 'Price on request'}</span>
+                            <span className="chip chip--warn">
+                              {!tracked(product)
+                                ? 'No tracked stock'
+                                : product.price.status === 'sold'
+                                  ? 'Marked sold'
+                                  : 'Quoted — admin only'}
+                            </span>
+                          </span>
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {catalogueOnly.length > 0 && (
+              <p className="hint pos-setup">
+                {catalogueOnly.length} catalogue piece{catalogueOnly.length === 1 ? '' : 's'} not in
+                inventory yet. <Link to="/admin/products">Import them in Catalogue</Link>.
+              </p>
+            )}
           </section>
 
           <section className="pos-cart panel panel--pad" aria-label="Current sale">
@@ -394,7 +503,21 @@ export function AdminPos() {
                       <span className="admin-table-sub">
                         {[line.size, line.colour].filter(Boolean).join(' · ') || 'One size'}
                       </span>
-                      <span className="mono tiny">{pkr(line.unitPrice)}</span>
+                      {canPrice ? (
+                        <label className="pos-price">
+                          <span className="sr-only">Selling price for {line.title}</span>
+                          <input
+                            className="input mono"
+                            inputMode="numeric"
+                            min={0}
+                            value={line.unitPrice || ''}
+                            placeholder="Enter price"
+                            onChange={(event) => updateLinePrice(line.key, event.target.value)}
+                          />
+                        </label>
+                      ) : (
+                        <span className="mono tiny">{pkr(line.unitPrice)}</span>
+                      )}
                     </div>
                     <div className="pos-line__qty" aria-label={`Quantity for ${line.title}`}>
                       <button

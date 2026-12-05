@@ -822,6 +822,26 @@ summary.admin-link::-webkit-details-marker {
 .pos-line__body strong {
   font-size: var(--fs-sm);
 }
+.pos-price .input {
+  width: 96px;
+  padding: 0.25rem 0.4rem;
+  font-size: var(--fs-xs);
+  text-align: right;
+}
+.pos-setup {
+  margin-top: 0.75rem;
+}
+.pos-blocked {
+  margin-top: 1.1rem;
+  padding-top: 0.9rem;
+  border-top: 1px dashed var(--line);
+}
+.pos-card.is-blocked {
+  opacity: 0.55;
+}
+.pos-card.is-blocked .pos-card__main {
+  cursor: not-allowed;
+}
 .pos-line__qty {
   display: flex;
   align-items: center;

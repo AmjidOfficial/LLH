@@ -24,6 +24,7 @@ export function AdminProducts() {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<'all' | 'active' | 'archived'>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const debounced = useDebounced(query, 300);
 
   const params = new URLSearchParams();
@@ -67,6 +68,33 @@ export function AdminProducts() {
     }
   }
 
+  async function importCatalogue() {
+    if (
+      !window.confirm(
+        'Create Firestore inventory records for the bundled catalogue pieces? Prices stay "on request" and stock starts at zero — set both before selling them at the counter.'
+      )
+    ) {
+      return;
+    }
+    setImporting(true);
+    try {
+      const result = await api<{ imported: number; skipped: number; titles: string[] }>(
+        '/api/admin/catalogue/import',
+        { method: 'POST' }
+      );
+      notify(
+        result.imported > 0
+          ? `${result.imported} catalogue ${result.imported === 1 ? 'piece' : 'pieces'} added to inventory. Set price and stock to sell them.`
+          : 'Every catalogue piece is already in inventory.'
+      );
+      reload();
+    } catch (err) {
+      notify(errorMessage(err), 'error');
+    } finally {
+      setImporting(false);
+    }
+  }
+
   return (
     <AdminPage
       eyebrow="Catalogue"
@@ -74,9 +102,19 @@ export function AdminProducts() {
       lead="Every style, its price posture and its real stock. Archive instead of deleting pieces that appear in past orders."
       actions={
         writable ? (
-          <Link to="/admin/products/new" className="btn btn--gold btn--sm">
-            <Icon name="arrow" size={15} /> New piece
-          </Link>
+          <div className="row">
+            <button
+              type="button"
+              className="btn btn--outline btn--sm"
+              disabled={importing}
+              onClick={importCatalogue}
+            >
+              {importing ? 'Importing…' : 'Import catalogue pieces'}
+            </button>
+            <Link to="/admin/products/new" className="btn btn--gold btn--sm">
+              <Icon name="arrow" size={15} /> New piece
+            </Link>
+          </div>
         ) : null
       }
     >

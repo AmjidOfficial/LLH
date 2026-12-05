@@ -20,7 +20,8 @@ export type Permission =
   | 'settings:write'
   | 'users:manage'
   | 'audit:read'
-  | 'tryon:admin';
+  | 'tryon:admin'
+  | 'pos:price';
 
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   customer: [],
@@ -38,7 +39,8 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'settings:write',
     'users:manage',
     'audit:read',
-    'tryon:admin'
+    'tryon:admin',
+    'pos:price'
   ],
   admin: [
     'overview:read',
@@ -53,7 +55,8 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'bespoke:write',
     'settings:write',
     'audit:read',
-    'tryon:admin'
+    'tryon:admin',
+    'pos:price'
   ],
   inventory_manager: ['overview:read', 'catalog:read', 'catalog:write', 'inventory:write', 'orders:read'],
   content_manager: ['overview:read', 'catalog:read', 'content:write', 'reviews:moderate'],
@@ -227,6 +230,8 @@ export interface AdminProduct extends PublicProduct {
   updatedAt: string;
   categoryId: string | null;
   variants?: AdminVariant[];
+  // 'catalogue' = bundled display data with no inventory ledger yet.
+  origin: 'inventory' | 'catalogue';
 }
 
 export interface AdminVariant {
