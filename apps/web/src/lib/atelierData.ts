@@ -401,7 +401,7 @@ function userFrom(fbUser: { uid: string; email: string | null; displayName: stri
       : fromDoc !== 'customer'
         ? fromDoc
         : email.toLowerCase() === OWNER_EMAIL
-          ? 'admin'
+          ? 'super_admin'
           : 'customer';
   return {
     id: fbUser.uid,
@@ -1281,7 +1281,7 @@ async function changeOrderStatus(id: string, body: Record<string, unknown>) {
           return;
         }
         const product = productFromDoc(productSnapshot.id, (productSnapshot.data() ?? {}) as DocumentData);
-        const variants = product.variants ?? [];
+        const variants = pendingWrite?.data.variants ?? product.variants ?? [];
         const variant = variantId ? variants.find((row) => row.id === variantId) ?? null : null;
 
         if (direction === 'out') {
@@ -1723,7 +1723,7 @@ async function recordPosSale(body: Record<string, unknown>) {
     }[] = [];
     let subtotal = 0;
 
-    const writes: { ref: typeof refs[number]; data: Record<string, unknown> }[] = [];
+    const writes = new Map<string, { ref: typeof refs[number]; data: { variants: AdminVariant[]; stock: AdminProduct['stock']; updatedAt: string } }>();
     const movements: Record<string, unknown>[] = [];
     const priceOverrides: { productId: string; size: string | null; cataloguePkr: number | null; chargedPkr: number }[] = [];
 
@@ -1743,8 +1743,10 @@ async function recordPosSale(body: Record<string, unknown>) {
       if (product.price.status !== 'fixed' && !mayOverridePrice) {
         throw new ApiError(409, 'not_sellable', `${product.title} is a quoted piece. Only the owner or an admin can set its price at the counter.`, null);
       }
+      const pendingWrite = writes.get(product.id);
+      const currentStock = pendingWrite?.data.stock ?? product.stock;
       const tracksStock = product.stock.isPublic;
-      if (tracksStock && (product.stock.status === 'out_of_stock' || product.stock.status === 'sold')) {
+      if (tracksStock && (currentStock.status === 'out_of_stock' || currentStock.status === 'sold')) {
         throw new ApiError(409, 'out_of_stock', `${product.title} is marked out of stock.`, null);
       }
 
@@ -1763,8 +1765,8 @@ async function recordPosSale(body: Record<string, unknown>) {
         if (tracksStock && variant.stockQuantity < quantity) {
           throw new ApiError(409, 'out_of_stock', `Only ${variant.stockQuantity} left of ${product.title} in that size.`, null);
         }
-      } else if (tracksStock && product.stock.quantity < quantity) {
-        throw new ApiError(409, 'out_of_stock', `Only ${product.stock.quantity} left of ${product.title}.`, null);
+      } else if (tracksStock && currentStock.quantity < quantity) {
+        throw new ApiError(409, 'out_of_stock', `Only ${currentStock.quantity} left of ${product.title}.`, null);
       }
 
       const cataloguePrice = variant?.pricePkr ?? product.price.amountPkr;
@@ -1807,15 +1809,15 @@ async function recordPosSale(body: Record<string, unknown>) {
               };
             })
           : variants;
-        const nextQuantity = product.stock.quantity - quantity;
+        const nextQuantity = currentStock.quantity - quantity;
         const nextStatus: StockStatus =
           nextQuantity <= 0 ? 'out_of_stock' : nextQuantity <= 5 ? 'low_stock' : 'in_stock';
 
-        writes.push({
+        writes.set(product.id, {
           ref: refs[index],
           data: {
             variants: nextVariants,
-            stock: { ...product.stock, quantity: nextQuantity, status: nextStatus, label: stockLabel(nextStatus) },
+            stock: { ...currentStock, quantity: nextQuantity, status: nextStatus, label: stockLabel(nextStatus) },
             updatedAt: createdAt
           }
         });
@@ -1863,7 +1865,7 @@ async function recordPosSale(body: Record<string, unknown>) {
       _ts: serverTimestamp()
     };
     tx.set(saleRef, sale);
-    for (const write of writes) tx.update(write.ref, write.data);
+    for (const write of writes.values()) tx.update(write.ref, write.data);
     tx.set(doc(collection(db, 'audit_logs')), {
       action: 'pos.sale',
       entity: 'pos_sale',
