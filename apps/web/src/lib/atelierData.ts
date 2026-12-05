@@ -19,7 +19,8 @@ import {
   type DocumentSnapshot
 } from 'firebase/firestore';
 import { updateProfile } from 'firebase/auth';
-import { firebaseAuth, firebaseDb, firebaseStorage } from './firebase';
+import { httpsCallable } from 'firebase/functions';
+import { firebaseAuth, firebaseDb, firebaseStorage, firebaseFunctions } from './firebase';
 import { ApiError } from './errors';
 import { localCategories, queryLocalCatalogue } from '../data/staticCatalogue';
 import { DEFAULT_SETTINGS, STATIC_ZONES } from './storeSettings';
@@ -2360,21 +2361,23 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
     return adminUsers();
   }
   if (path === '/api/admin/users' && method === 'POST') {
-    throw new ApiError(
-      501,
-      'admin_sdk_required',
-      'Creating a staff sign-in needs the Firebase Admin SDK (a Cloud Function). Enable billing and deploy the staff function, or provision the account in the Firebase console.',
-      null
-    );
+    const createStaff = httpsCallable<Record<string, unknown>, unknown>(firebaseFunctions, 'staffCreate');
+    try {
+      return (await createStaff((options.body ?? {}) as Record<string, unknown>)).data;
+    } catch (error) {
+      console.error('[atelier-data] staff creation failed:', error);
+      throw new ApiError(400, 'staff_create_failed', 'The staff account could not be created. Check the details and your Super Admin access.', null);
+    }
   }
   const userPatch = path.match(/^\/api\/admin\/users\/([^/]+)$/);
   if (userPatch && method === 'PATCH') {
-    throw new ApiError(
-      501,
-      'admin_sdk_required',
-      'Role changes must update signed token claims, which needs the Firebase Admin SDK. Provision the change with the staff function.',
-      null
-    );
+    const updateStaff = httpsCallable<Record<string, unknown>, unknown>(firebaseFunctions, 'staffUpdate');
+    try {
+      return (await updateStaff({ ...(options.body as Record<string, unknown> ?? {}), uid: decodeURIComponent(userPatch[1]) })).data;
+    } catch (error) {
+      console.error('[atelier-data] staff update failed:', error);
+      throw new ApiError(400, 'staff_update_failed', 'The staff account could not be updated. Check the change and your Super Admin access.', null);
+    }
   }
   if (path === '/api/admin/audit' && method === 'GET') {
     const limit = Math.min(500, Number(url.searchParams.get('limit')) || 100);
