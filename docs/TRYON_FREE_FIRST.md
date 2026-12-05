@@ -57,13 +57,19 @@ The report lists the graphics adapter and, when available, NVIDIA GPU memory. An
 
 ## Model and licence gate
 
-FASHN VTON v1.5's main repository and weights identify Apache-2.0 licensing and support upper-body garments such as jackets. However, its dependency list includes FASHN Human Parser. The parser README says it inherits the NVIDIA SegFormer source-code licence; NVIDIA's official SegFormer licence restricts use of the work and derivatives to non-commercial research or evaluation. That makes the published parser a blocker for commercial LLH use unless NVIDIA grants the required commercial rights or the parser is replaced with a legally compatible implementation. Do not set MODEL_LICENSE_CONFIRMED=true or enable commercial LLH traffic with the stock parser. The VTON model may still be evaluated in a non-commercial lab test, but that is not production approval.
+FASHN VTON v1.5's main repository and weights identify Apache-2.0 licensing and support upper-body garments such as jackets. However, its pipeline imports and uses FASHN Human Parser for both person and garment segmentation. The parser README says it inherits the NVIDIA SegFormer source-code licence; NVIDIA's official SegFormer licence restricts use of the work and derivatives to non-commercial research or evaluation. That makes the published parser a blocker for commercial LLH use unless NVIDIA grants the required commercial rights or the parser is replaced with a legally compatible implementation. Do not set MODEL_LICENSE_CONFIRMED=true or enable commercial LLH traffic with the stock parser. The VTON model may still be evaluated in a non-commercial lab test, but that is not production approval.
+
+### Alternative candidate for further review: Leffa
+
+Leffa's source code and Hugging Face model card identify an MIT licence. Its official demo says its try-on checkpoints were trained on VITON-HD and DressCode academic datasets and uses supporting parsing, pose and DensePose models. The MIT code/model card alone does not settle the rights for those training datasets and every supporting checkpoint. Keep Leffa as a research candidate only until dataset and dependency rights are checked for commercial deployment. It also has a larger model stack than the small worker image currently in this repository.
 
 References:
 - https://github.com/fashn-AI/fashn-vton-1.5
 - https://huggingface.co/fashn-ai/fashn-vton-1.5
 - https://github.com/fashn-AI/fashn-human-parser
 - https://github.com/NVlabs/SegFormer/blob/master/LICENSE
+- https://github.com/franciszzj/Leffa
+- https://huggingface.co/franciszzj/Leffa
 
 ## What "complete" means before public launch
 
