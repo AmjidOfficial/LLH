@@ -953,6 +953,8 @@ const PURCHASE_CATEGORIES = ['leather', 'hardware', 'lining', 'packaging', 'othe
 const EXPENSE_CATEGORIES = ['rent', 'utilities', 'salaries', 'marketing', 'shipping', 'repairs', 'other'] as const;
 
 function monthOf(value: string): string {
+  // Date-only ledger values are already local calendar dates; avoid a UTC shift.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value.slice(0, 7);
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value.slice(0, 7);
   return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}`;
@@ -970,6 +972,7 @@ function lastMonths(month: string, count: number): string[] {
 
 function paidAtDate(raw: unknown): string {
   const text = str(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
   const parsed = new Date(text);
   if (!text || Number.isNaN(parsed.getTime())) {
     throw new ApiError(400, 'invalid_date', 'Choose the date the money moved.', null);
