@@ -57,12 +57,13 @@ The report lists the graphics adapter and, when available, NVIDIA GPU memory. An
 
 ## Model and licence gate
 
-FASHN VTON v1.5's main repository and weights identify Apache-2.0 licensing and support upper-body garments such as jackets. However, its dependency list includes FASHN Human Parser. That parser states that it inherits the NVIDIA SegFormer source-code licence, and that licence must be reviewed for commercial use. Therefore, do not enable FASHN VTON for commercial LLH traffic until every dependency and model weight has been checked and the parser's commercial-use rights have been resolved or it has been replaced with a commercially permitted alternative.
+FASHN VTON v1.5's main repository and weights identify Apache-2.0 licensing and support upper-body garments such as jackets. However, its dependency list includes FASHN Human Parser. The parser README says it inherits the NVIDIA SegFormer source-code licence; NVIDIA's official SegFormer licence restricts use of the work and derivatives to non-commercial research or evaluation. That makes the published parser a blocker for commercial LLH use unless NVIDIA grants the required commercial rights or the parser is replaced with a legally compatible implementation. Do not set MODEL_LICENSE_CONFIRMED=true or enable commercial LLH traffic with the stock parser. The VTON model may still be evaluated in a non-commercial lab test, but that is not production approval.
 
 References:
 - https://github.com/fashn-AI/fashn-vton-1.5
 - https://huggingface.co/fashn-ai/fashn-vton-1.5
 - https://github.com/fashn-AI/fashn-human-parser
+- https://github.com/NVlabs/SegFormer/blob/master/LICENSE
 
 ## What "complete" means before public launch
 
