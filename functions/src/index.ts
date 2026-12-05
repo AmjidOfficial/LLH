@@ -1,7 +1,7 @@
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
 import { z } from "zod";
 
@@ -34,7 +34,7 @@ const staffUpdateSchema = z.object({
   status: z.enum(["active", "disabled"]).optional()
 }).refine((value) => value.role !== undefined || value.status !== undefined);
 
-async function requireSuperAdmin(request: Parameters<Parameters<typeof onCall>[1]>[0]) {
+async function requireSuperAdmin(request: CallableRequest<unknown>) {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Sign in with an administrator account.");
   }
