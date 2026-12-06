@@ -282,7 +282,9 @@ export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppChe
       });
     }
     tx.create(orderRef, {
-      ...order, stockDeducted: true, customerUid: request.auth?.uid ?? null,
+      ...order, stockDeducted: updates.length > 0,
+      stockDeductedProductIds: updates.map((update) => update.ref.id),
+      customerUid: request.auth?.uid ?? null,
       productIds: input.items.map((item) => item.productId), trackingId,
       _ts: FieldValue.serverTimestamp()
     });
@@ -634,7 +636,8 @@ export const updateOrderStatus = onCall({ region: REGION, maxInstances: 10 }, as
       delivered: [],
       cancelled: []
     };
-    if (current !== input.status && !(transitions[current] ?? []).includes(input.status)) {
+    if (current === input.status) return;
+    if (!(transitions[current] ?? []).includes(input.status)) {
       throw new HttpsError("failed-precondition", `Cannot move an order from ${current} to ${input.status}.`);
     }
 
@@ -647,6 +650,8 @@ export const updateOrderStatus = onCall({ region: REGION, maxInstances: 10 }, as
       for (const item of order.items as Record<string, unknown>[]) {
         const parts = String(item.id ?? "").split(":");
         const productId = parts[0];
+        const reservedIds = new Set(Array.isArray(order.stockDeductedProductIds) ? order.stockDeductedProductIds.map(String) : []);
+        if (!reservedIds.has(productId)) continue;
         const variantId = parts[1] && parts[1] !== "default" ? parts[1] : "";
         const group = productGroups.get(productId) ?? { quantity: 0, variants: new Map<string, number>() };
         group.quantity += Number(item.quantity ?? 0);
