@@ -412,3 +412,67 @@ export const createFinanceEntry = onCall({ region: REGION, maxInstances: 5 }, as
   });
   return { entry: { id: ref.id, ...entry } };
 });
+
+
+const saveVariantsSchema = z.object({
+  productId: z.string().trim().min(1).max(128),
+  variants: z.array(z.object({
+    id: z.string().trim().min(1).max(128),
+    sku: z.string().trim().max(80).nullable().optional(),
+    size: z.string().trim().max(40).nullable().optional(),
+    colour: z.string().trim().max(60).nullable().optional(),
+    pricePkr: z.number().finite().nonnegative().nullable().optional(),
+    stockQuantity: z.number().int().min(0).max(100000),
+    stockStatus: z.enum(["in_stock", "low_stock", "out_of_stock", "availability_to_confirm", "sold"])
+  })).max(100)
+});
+
+export const saveProductVariants = onCall({ region: REGION, maxInstances: 10 }, async (request) => {
+  const actor = requireRole(request, ["super_admin", "admin", "inventory_manager"]);
+  const parsed = saveVariantsSchema.safeParse(request.data);
+  if (!parsed.success) throw new HttpsError("invalid-argument", "Check the product size and stock rows.");
+  const input = parsed.data;
+  if (new Set(input.variants.map((item) => item.id)).size !== input.variants.length) {
+    throw new HttpsError("invalid-argument", "Each size option must have a unique ID.");
+  }
+  const productRef = db.collection("products").doc(input.productId);
+  const auditRef = db.collection("audit_logs").doc();
+  await db.runTransaction(async (tx) => {
+    const snapshot = await tx.get(productRef);
+    if (!snapshot.exists) throw new HttpsError("not-found", "The product was not found.");
+    const data = snapshot.data() ?? {};
+    const oldVariants = Array.isArray(data.variants) ? data.variants as Record<string, unknown>[] : [];
+    const oldById = new Map(oldVariants.map((item) => [String(item.id), Number(item.stockQuantity ?? 0)]));
+    const nextQuantity = input.variants.reduce((sum, item) => sum + item.stockQuantity, 0);
+    const status = nextQuantity === 0 ? "out_of_stock" : nextQuantity <= 5 ? "low_stock" : "in_stock";
+    const now = FieldValue.serverTimestamp();
+    tx.update(productRef, {
+      variants: input.variants,
+      stock: {
+        ...(data.stock as Record<string, unknown> ?? {}),
+        quantity: nextQuantity,
+        status: (data.stock as Record<string, unknown> | undefined)?.isPublic === true ? status : "availability_to_confirm",
+        label: status.replaceAll("_", " ")
+      },
+      updatedAt: now
+    });
+    for (const variant of input.variants) {
+      const previous = oldById.get(variant.id) ?? 0;
+      const delta = variant.stockQuantity - previous;
+      if (delta !== 0) {
+        tx.create(db.collection("inventory_movements").doc(), {
+          productId: input.productId, variantId: variant.id, delta,
+          reason: "variant_recount", size: variant.size ?? null,
+          colour: variant.colour ?? null, actorUid: actor.uid,
+          actorEmail: actor.email, createdAt: now
+        });
+      }
+    }
+    tx.create(auditRef, {
+      action: "product.variants_updated", entity: "product", entityId: input.productId,
+      details: { variants: input.variants.length }, actorUid: actor.uid,
+      actorEmail: actor.email, createdAt: now
+    });
+  });
+  return { ok: true };
+});
