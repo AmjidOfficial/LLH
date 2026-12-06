@@ -299,6 +299,7 @@ export interface OrderItem {
 export interface Order {
   id: string;
   orderNumber: string;
+  trackingToken?: string;
   customer: { name: string; phone: string; email: string | null };
   address: Record<string, string>;
   totals: { subtotalPkr: number; shippingPkr: number; discountPkr: number; totalPkr: number };
