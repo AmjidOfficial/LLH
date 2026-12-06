@@ -138,7 +138,7 @@ export function PageHead({
 }) {
   const location = useLocation();
   const path = location.pathname;
-  const pageTitle = typeof title === 'string' ? `${title} — Legacy Leathers` : DEFAULT_TITLE;
+  const pageTitle = typeof title === 'string' ? `${title} — Legacy Leather House` : DEFAULT_TITLE;
   usePageMeta({ title: pageTitle, description: lead ?? DEFAULT_DESCRIPTION, path });
 
   const items = breadcrumb ?? [];
