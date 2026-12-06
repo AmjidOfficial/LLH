@@ -8,6 +8,8 @@
   <url><loc>https://legacy-leathers.web.app/craftsmanship</loc><priority>0.7</priority></url>
   <url><loc>https://legacy-leathers.web.app/bespoke</loc><priority>0.8</priority></url>
   <url><loc>https://legacy-leathers.web.app/contact</loc><priority>0.8</priority></url>
+  <url><loc>https://legacy-leathers.web.app/reviews</loc><priority>0.6</priority></url>
+  <url><loc>https://legacy-leathers.web.app/returns</loc><priority>0.5</priority></url>
   <url><loc>https://legacy-leathers.web.app/size-guide</loc><priority>0.6</priority></url>
   <url><loc>https://legacy-leathers.web.app/shipping-returns</loc><priority>0.5</priority></url>
   <url><loc>https://legacy-leathers.web.app/privacy</loc><priority>0.4</priority></url>
