@@ -29,10 +29,11 @@ The release branch now contains additional fail-closed controls (not yet deploye
 
 - Firestore and Storage no longer grant staff access from the owner email alone.
 - Super Admin callable authorization requires a verified email and the signed Firebase custom claim; Firestore profile role fields are not accepted as authority.
-- Client-side writes to orders, tracking, checkout sessions, POS sales, audit logs, inventory movements, purchases and expenses are denied.
+- Client-side writes to orders, checkout sessions, POS sales, inventory movements, purchases and expenses are denied. Audit events are append-only and actor-bound; order and bespoke tracking updates are field-limited.
 - Customer profile updates cannot change role, status, email or claims.
-- Product stock and variant quantities are protected from direct client updates.
+- Product stock and variant quantities are protected from direct client updates. Trusted callables now handle inventory adjustments, variant stock editing and POS sale posting.
+- Trusted callables also handle purchase/expense entries, order status transitions, payment status updates and cancellation stock restoration.
 - Checkout now calls a Firebase Functions Gen 2 callable. It validates submitted product prices and availability on the server, checks configured payment methods, and reserves stock plus writes the order/tracking/idempotency records in one Firestore transaction.
 - Emulator tests now cover owner-email-only denial, customer/admin role escalation, direct order creation, inventory tampering and protected ledgers.
 
-Remaining release gates: deploy Functions Gen 2 (Blaze required), initialise and enforce App Check after the web client is configured, implement trusted server operations for POS and inventory administration, complete tracking rate limiting and customer recovery/OTP, provision the owner custom claim securely, and complete live end-to-end testing. Do not create the owner account or deploy until the owner bootstrap procedure has been completed.
+Remaining release gates: deploy Functions Gen 2 (Blaze required), initialise and enforce App Check after the web client is configured, complete App Check setup and callable integration testing for POS, inventory, finance and order lifecycle, complete tracking rate limiting and customer recovery/OTP, provision the owner custom claim securely, and complete live end-to-end testing. Do not create the owner account or deploy until the owner bootstrap procedure has been completed.
