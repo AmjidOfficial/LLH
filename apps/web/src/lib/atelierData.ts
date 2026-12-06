@@ -1492,203 +1492,27 @@ async function uploadImage(id: string, body: FormData, folder: 'product_images' 
 // ---------------------------------------------------------------------------
 
 async function recordPosSale(body: Record<string, unknown>) {
-  const fbUser = await requireUser();
-  const mayOverridePrice = can(await currentRole(), 'pos:price');
-  const lines = (Array.isArray(body.items) ? body.items : []) as Record<string, unknown>[];
-  if (lines.length === 0) throw new ApiError(400, 'empty_sale', 'Add at least one piece to the sale.', null);
-  if (lines.length > 40) throw new ApiError(400, 'too_many_lines', 'Split this sale into smaller tickets.', null);
-
-  const paymentMethod = ['cash', 'card', 'bank_transfer'].includes(str(body.paymentMethod))
-    ? str(body.paymentMethod)
-    : 'cash';
-  const taxPct = Math.min(30, Math.max(0, num(body.taxPct)));
-  const note = strOrNull(body.note);
-  const createdAt = nowIso();
-  const saleNumber = `POS-${Date.now().toString(36).toUpperCase()}-${randomToken(3)}`;
-
-  const seen = new Set<string>();
-  for (const line of lines) {
-    const key = `${str(line.productId)}:${strOrNull(line.variantId) ?? 'default'}`;
-    if (seen.has(key)) throw new ApiError(400, 'duplicate_line', 'The same size appears twice. Combine the quantities.', null);
-    seen.add(key);
+  if (!can(await currentRole(), 'orders:write')) {
+    throw new ApiError(403, 'forbidden', 'Your role cannot record counter sales.', null);
   }
-
-  return runTransaction(db, async (tx) => {
-    const refs = lines.map((line) => doc(db, 'products', str(line.productId)));
-    const snapshots: DocumentSnapshot[] = [];
-    for (const productRef of refs) snapshots.push(await tx.get(productRef));
-
-    const saleItems: {
-      productId: string;
-      name: string;
-      sku: string | null;
-      variantId: string | null;
-      size: string | null;
-      colour: string | null;
-      quantity: number;
-      unitPricePkr: number;
-      lineTotalPkr: number;
-    }[] = [];
-    let subtotal = 0;
-
-    const writes = new Map<string, { ref: typeof refs[number]; data: { variants: AdminVariant[]; stock: AdminProduct['stock']; updatedAt: string } }>();
-    const movements: Record<string, unknown>[] = [];
-    const priceOverrides: { productId: string; size: string | null; cataloguePkr: number | null; chargedPkr: number }[] = [];
-
-    lines.forEach((line, index) => {
-      const snapshot = snapshots[index];
-      if (!snapshot.exists()) {
-        throw new ApiError(409, 'missing_product', 'One of the pieces is no longer in the catalogue.', null);
-      }
-      const product = productFromDoc(snapshot.id, (snapshot.data() ?? {}) as DocumentData);
-      const quantity = Math.max(1, Math.min(20, Math.floor(num(line.quantity, 1))));
-      if (product.status !== 'active') {
-        throw new ApiError(409, 'inactive_product', `${product.title} has been archived.`, null);
-      }
-      if (product.price.status === 'sold') {
-        throw new ApiError(409, 'sold', `${product.title} is marked sold and cannot be rung up again.`, null);
-      }
-      if (product.price.status !== 'fixed' && !mayOverridePrice) {
-        throw new ApiError(409, 'not_sellable', `${product.title} is a quoted piece. Only the owner or an admin can set its price at the counter.`, null);
-      }
-      const pendingWrite = writes.get(product.id);
-      const currentStock = pendingWrite?.data.stock ?? product.stock;
-      const variants = pendingWrite?.data.variants ?? product.variants ?? [];
-      const tracksStock = product.stock.isPublic;
-      if (tracksStock && (currentStock.status === 'out_of_stock' || currentStock.status === 'sold')) {
-        throw new ApiError(409, 'out_of_stock', `${product.title} is marked out of stock.`, null);
-      }
-
-      const variantId = strOrNull(line.variantId);
-      let variant: AdminVariant | null = null;
-      if (variants.length > 0) {
-        if (!variantId) {
-          throw new ApiError(409, 'variant_required', `Choose a size for ${product.title}.`, null);
-        }
-        variant = variants.find((row) => row.id === variantId) ?? null;
-        if (!variant) throw new ApiError(409, 'variant_missing', `That size of ${product.title} is no longer offered.`, null);
-        if (tracksStock && (variant.stockStatus === 'out_of_stock' || variant.stockStatus === 'sold')) {
-          throw new ApiError(409, 'out_of_stock', `That size of ${product.title} is out of stock.`, null);
-        }
-        if (tracksStock && variant.stockQuantity < quantity) {
-          throw new ApiError(409, 'out_of_stock', `Only ${variant.stockQuantity} left of ${product.title} in that size.`, null);
-        }
-      } else if (tracksStock && currentStock.quantity < quantity) {
-        throw new ApiError(409, 'out_of_stock', `Only ${currentStock.quantity} left of ${product.title}.`, null);
-      }
-
-      const cataloguePrice = variant?.pricePkr ?? product.price.amountPkr;
-      const requestedPrice = numOrNull(line.unitPricePkr);
-      let unitPrice: number;
-      if (requestedPrice !== null) {
-        if (!mayOverridePrice) {
-          throw new ApiError(403, 'price_forbidden', 'Only the owner or an admin can change the selling price. Set the price in Catalogue instead.', null);
-        }
-        if (!Number.isFinite(requestedPrice) || requestedPrice <= 0) {
-          throw new ApiError(400, 'invalid_price', `Enter a selling price for ${product.title}.`, null);
-        }
-        unitPrice = Math.round(requestedPrice);
-        if (unitPrice !== cataloguePrice) {
-          priceOverrides.push({
-            productId: product.id,
-            size: variant?.size ?? null,
-            cataloguePkr: cataloguePrice,
-            chargedPkr: unitPrice
-          });
-        }
-      } else {
-        if (cataloguePrice === null) {
-          throw new ApiError(409, 'no_price', `${product.title} is priced on request. Enter the agreed price.`, null);
-        }
-        unitPrice = cataloguePrice;
-      }
-      const lineTotal = unitPrice * quantity;
-      subtotal += lineTotal;
-
-      if (tracksStock) {
-        const nextVariants = variant
-          ? variants.map((row) => {
-              if (row.id !== variantId) return row;
-              const next = row.stockQuantity - quantity;
-              const nextVariantStatus: StockStatus =
-                next <= 0 ? 'out_of_stock' : next <= 5 ? 'low_stock' : 'in_stock';
-              return { ...row, stockQuantity: next, stockStatus: nextVariantStatus };
-            })
-          : variants;
-        const nextQuantity = currentStock.quantity - quantity;
-        const nextStatus: StockStatus =
-          nextQuantity <= 0 ? 'out_of_stock' : nextQuantity <= 5 ? 'low_stock' : 'in_stock';
-
-        writes.set(product.id, {
-          ref: refs[index],
-          data: {
-            variants: nextVariants,
-            stock: { ...currentStock, quantity: nextQuantity, status: nextStatus, label: stockLabel(nextStatus) },
-            updatedAt: createdAt
-          }
-        });
-        movements.push({
-          productId: product.id,
-          variantId,
-          delta: -quantity,
-          reason: 'sale',
-          note: `POS ${saleNumber}`,
-          size: variant?.size ?? null,
-          colour: variant?.colour ?? product.colour,
-          actorEmail: fbUser.email ?? null,
-          createdAt,
-          _ts: serverTimestamp()
-        });
-      }
-      saleItems.push({
-        productId: product.id,
-        name: product.title,
-        sku: variant?.sku ?? product.sku,
-        variantId,
-        size: variant?.size ?? null,
-        colour: variant?.colour ?? product.colour,
-        quantity,
-        unitPricePkr: unitPrice,
-        lineTotalPkr: lineTotal
-      });
-    });
-
-    const discountPkr = Math.max(0, Math.min(num(body.discountPkr), subtotal));
-    const taxPkr = Math.round((subtotal - discountPkr) * taxPct) / 100;
-    const totalPkr = subtotal - discountPkr + taxPkr;
-
-    const saleRef = doc(collection(db, 'pos_sales'));
-    const sale = {
-      saleNumber,
-      status: 'completed',
-      items: saleItems,
-      totals: { subtotalPkr: subtotal, discountPkr, taxPkr, totalPkr },
-      paymentMethod,
-      cashierEmail: fbUser.email ?? null,
-      cashierUid: fbUser.uid,
-      note,
-      createdAt,
-      _ts: serverTimestamp()
-    };
-    tx.set(saleRef, sale);
-    for (const write of writes.values()) tx.update(write.ref, write.data);
-    tx.set(doc(collection(db, 'audit_logs')), {
-      action: 'pos.sale',
-      entity: 'pos_sale',
-      entityId: saleRef.id,
-      details: { saleNumber, totalPkr, items: saleItems.length, paymentMethod, priceOverrides },
-      actorEmail: fbUser.email ?? null,
-      actorUid: fbUser.uid,
-      ip: null,
-      createdAt,
-      _ts: serverTimestamp()
-    });
-    for (const movement of movements) {
-      tx.set(doc(collection(db, 'inventory_movements')), movement);
+  const callable = httpsCallable<Record<string, unknown>, { sale: Record<string, unknown> }>(firebaseFunctions, 'recordPosSale');
+  try {
+    return (await callable({
+      items: Array.isArray(body.items) ? body.items : [],
+      paymentMethod: ['cash', 'card', 'bank_transfer'].includes(str(body.paymentMethod)) ? str(body.paymentMethod) : 'cash',
+      taxPct: Math.min(30, Math.max(0, num(body.taxPct))),
+      discountPkr: Math.max(0, num(body.discountPkr)),
+      note: strOrNull(body.note) ?? undefined
+    })).data;
+  } catch (error) {
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+    if (code.endsWith('failed-precondition')) {
+      throw new ApiError(409, 'pos_conflict', error instanceof Error ? error.message : 'The sale could not be completed.', null);
     }
-
-    return { sale: { id: saleRef.id, ...sale, createdAt } };
-  });
+    throw toApiError(error, '/api/pos/sales');
+  }
 }
 
 // ---------------------------------------------------------------------------
