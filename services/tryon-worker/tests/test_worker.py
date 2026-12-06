@@ -49,7 +49,14 @@ def test_health_is_honest_when_unconfigured(client):
 
 
 def test_tryon_requires_bearer_token(client):
-    response = client.post('/v1/tryon', data={'job_id': 'job-1', 'product': 'Test piece'})
+    response = client.post(
+        '/v1/tryon',
+        data={'job_id': 'job-1', 'product': 'Test piece'},
+        files={
+            'person': ('person.jpg', b'not-an-image', 'image/jpeg'),
+            'garment': ('garment.jpg', b'not-an-image', 'image/jpeg'),
+        },
+    )
     assert response.status_code == 401
 
 
@@ -58,6 +65,10 @@ def test_tryon_refuses_without_model(client):
         '/v1/tryon',
         headers={'Authorization': 'Bearer test-token'},
         data={'job_id': 'job-1', 'product': 'Test piece'},
+        files={
+            'person': ('person.jpg', b'not-an-image', 'image/jpeg'),
+            'garment': ('garment.jpg', b'not-an-image', 'image/jpeg'),
+        },
     )
     assert response.status_code == 503
     assert 'No try-on model configured' in response.json()['detail']

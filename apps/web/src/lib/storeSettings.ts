@@ -8,8 +8,8 @@ import type { SettingsMap, ShippingZone, Storefront } from './types';
 // defaults whether the atelier API or Firestore answers.
 export const DEFAULT_SETTINGS: SettingsMap = {
   brand: {
-    name: 'Legacy Leathers',
-    shortName: 'LL',
+    name: 'Legacy Leather House',
+    shortName: 'LLH',
     tagline: 'Timeless Leather for a Bolder Tomorrow',
     supporting: 'Confidence. Craftsmanship. Character.',
     established: 1998,
@@ -23,9 +23,9 @@ export const DEFAULT_SETTINGS: SettingsMap = {
     phoneUae: '+971 52 886 2114',
     whatsappUae: '971528862114',
     email: 'khalidjalil09@gmail.com',
-    address: 'Afghan Colony Street #02, Opposite Master Snooker Club, Peshawar, Pakistan',
+    address: 'Zaryab Colony, Peshawar, Pakistan',
     mapUrl:
-      'https://www.google.com/maps/search/?api=1&query=Afghan%20Colony%20Street%2002%2C%20Opposite%20Master%20Snooker%20Club%2C%20Peshawar%2C%20Pakistan'
+      'https://www.google.com/maps/search/?api=1&query=Zaryab%20Colony%2C%20Peshawar%2C%20Pakistan'
   },
   social: {
     facebook: 'https://www.facebook.com/share/1EMJqqWFPs/',
@@ -48,7 +48,7 @@ export const DEFAULT_SETTINGS: SettingsMap = {
     privacy:
       'We collect only the details needed to answer your enquiry, produce your piece and deliver your order. Try-on photographs are stored privately, are never published, and are deleted after the retention period unless you ask us to keep them. We do not use customer photographs to train models without separate, explicit consent. You may request deletion at any time.',
     terms:
-      'All designs, illustrations and photography on this site belong to Legacy Leathers. Pieces are made to order, with size, material and delivery agreed with the atelier before production. AI try-on previews are visual estimates, not measurements.'
+      'All designs, illustrations and photography on this site belong to Legacy Leather House. Pieces are made to order, with size, material and delivery agreed with the atelier before production. AI try-on previews are visual estimates, not measurements.'
   }
 };
 
@@ -61,13 +61,25 @@ function group<T extends object>(defaults: T, stored: unknown): T {
 
 export function mergeSettings(raw: unknown): SettingsMap {
   const data = (raw ?? {}) as Partial<SettingsMap>;
-  return {
-    brand: group(DEFAULT_SETTINGS.brand, data.brand),
-    contact: group(DEFAULT_SETTINGS.contact, data.contact),
-    social: group(DEFAULT_SETTINGS.social, data.social),
-    commerce: group(DEFAULT_SETTINGS.commerce, data.commerce),
-    policies: group(DEFAULT_SETTINGS.policies, data.policies)
-  };
+  const brand = group(DEFAULT_SETTINGS.brand, data.brand);
+  const contact = group(DEFAULT_SETTINGS.contact, data.contact);
+  const social = group(DEFAULT_SETTINGS.social, data.social);
+  const commerce = group(DEFAULT_SETTINGS.commerce, data.commerce);
+  const policies = group(DEFAULT_SETTINGS.policies, data.policies);
+
+  // Migrate known display-only legacy values in old Firestore settings without
+  // overwriting custom contact details or unrelated owner-managed settings.
+  if (brand.name.trim().toLowerCase() === 'legacy leathers') brand.name = DEFAULT_SETTINGS.brand.name;
+  if (brand.shortName.trim().toUpperCase() === 'LL') brand.shortName = DEFAULT_SETTINGS.brand.shortName;
+  if (contact.address.toLowerCase().includes('afghan colony')) {
+    contact.address = DEFAULT_SETTINGS.contact.address;
+    contact.mapUrl = DEFAULT_SETTINGS.contact.mapUrl;
+  }
+  if (policies.terms.includes('Legacy Leathers')) {
+    policies.terms = policies.terms.replace(/Legacy Leathers/g, 'Legacy Leather House');
+  }
+
+  return { brand, contact, social, commerce, policies };
 }
 
 export function firestoreMessage(error: unknown): string {
@@ -127,7 +139,7 @@ export const STATIC_ZONES: ShippingZone[] = [
     region: 'Peshawar',
     rate_pkr: 0,
     free_over_pkr: null,
-    note: 'Collect your finished piece from the atelier in Afghan Colony.'
+    note: 'Collect your finished piece from the atelier in Zaryab Colony.'
   },
   {
     id: 'static-pakistan',

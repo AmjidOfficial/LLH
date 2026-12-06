@@ -6,8 +6,7 @@ service firebase.storage {
       return request.auth != null ? request.auth.token.get(name, '') : '';
     }
     function isStaff() {
-      return claim('role') in ['super_admin', 'admin', 'inventory_manager', 'content_manager', 'order_manager']
-        || claim('email') == 'owner@legacyleatherhouse.pk';
+      return claim('role') in ['super_admin', 'admin', 'inventory_manager', 'content_manager', 'order_manager'];
     }
     function isImage() {
       return request.resource.contentType.matches('image/(jpeg|png|webp)')

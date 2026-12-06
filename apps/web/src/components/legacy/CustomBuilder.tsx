@@ -58,7 +58,7 @@ export function CustomBuilder({ preset }: { preset?: BuilderPreset | null }) {
   const brief = useMemo(
     () =>
       [
-        'LEGACY LEATHERS — CUSTOM JACKET BRIEF',
+        'LEGACY LEATHER HOUSE — CUSTOM JACKET BRIEF',
         `Style: ${styleTitle}${chosen ? ` (${chosen.tagline})` : ''}`,
         `Material: ${material}`,
         `Colour: ${colour}`,

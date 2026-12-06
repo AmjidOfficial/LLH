@@ -53,8 +53,8 @@ export interface SettingsMap {
 
 export const DEFAULT_SETTINGS: SettingsMap = {
   brand: {
-    name: 'Legacy Leathers',
-    shortName: 'LL',
+    name: 'Legacy Leather House',
+    shortName: 'LLH',
     tagline: 'Timeless Leather for a Bolder Tomorrow',
     supporting: 'Confidence. Craftsmanship. Character.',
     established: 1998,
@@ -68,9 +68,9 @@ export const DEFAULT_SETTINGS: SettingsMap = {
     phoneUae: '+971 52 886 2114',
     whatsappUae: '971528862114',
     email: 'khalidjalil09@gmail.com',
-    address: 'Afghan Colony Street #02, Opposite Master Snooker Club, Peshawar, Pakistan',
+    address: 'Zaryab Colony, Peshawar, Pakistan',
     mapUrl:
-      'https://www.google.com/maps/search/?api=1&query=Afghan%20Colony%20Street%2002%2C%20Opposite%20Master%20Snooker%20Club%2C%20Peshawar%2C%20Pakistan'
+      'https://www.google.com/maps/search/?api=1&query=Zaryab%20Colony%2C%20Peshawar%2C%20Pakistan'
   },
   social: {
     facebook: 'https://www.facebook.com/share/1EMJqqWFPs/',
@@ -93,18 +93,36 @@ export const DEFAULT_SETTINGS: SettingsMap = {
     privacy:
       'We collect only the details needed to answer your enquiry, produce your piece and deliver your order. Try-on photographs are stored privately, are never published, and are deleted after the retention period unless you ask us to keep them. We do not use customer photographs to train models without separate, explicit consent. You may request deletion at any time.',
     terms:
-      'All designs, illustrations and photography on this site belong to Legacy Leathers. Pieces are made to order, with size, material and delivery agreed with the atelier before production. AI try-on previews are visual estimates, not measurements.'
+      'All designs, illustrations and photography on this site belong to Legacy Leather House. Pieces are made to order, with size, material and delivery agreed with the atelier before production. AI try-on previews are visual estimates, not measurements.'
   }
 };
 
+function normalizeLegacySettings(settings: SettingsMap): SettingsMap {
+  const next = structuredClone(settings);
+  if (next.brand.name.trim().toLowerCase() === 'legacy leathers') next.brand.name = DEFAULT_SETTINGS.brand.name;
+  if (next.brand.shortName.trim().toUpperCase() === 'LL') next.brand.shortName = DEFAULT_SETTINGS.brand.shortName;
+  if (next.contact.address.toLowerCase().includes('afghan colony')) {
+    next.contact.address = DEFAULT_SETTINGS.contact.address;
+    next.contact.mapUrl = DEFAULT_SETTINGS.contact.mapUrl;
+  }
+  if (next.policies.terms.includes('Legacy Leathers')) {
+    next.policies.terms = next.policies.terms.replace(/Legacy Leathers/g, 'Legacy Leather House');
+  }
+  return next;
+}
+
 export function getSetting<K extends keyof SettingsMap>(key: K): SettingsMap[K] {
   const row = get<{ value: string }>('SELECT value FROM settings WHERE key = ?', [key]);
-  if (!row) return DEFAULT_SETTINGS[key];
-  try {
-    return { ...DEFAULT_SETTINGS[key], ...(JSON.parse(row.value) as Partial<SettingsMap[K]>) };
-  } catch {
-    return DEFAULT_SETTINGS[key];
+  let value: SettingsMap[K] = DEFAULT_SETTINGS[key];
+  if (row) {
+    try {
+      value = { ...DEFAULT_SETTINGS[key], ...(JSON.parse(row.value) as Partial<SettingsMap[K]>) };
+    } catch {
+      value = DEFAULT_SETTINGS[key];
+    }
   }
+  const merged = { ...DEFAULT_SETTINGS, [key]: value } as SettingsMap;
+  return normalizeLegacySettings(merged)[key];
 }
 
 export function setSetting<K extends keyof SettingsMap>(key: K, value: SettingsMap[K]): void {
@@ -131,7 +149,7 @@ export function allSettings(): SettingsMap {
       }
     }
   }
-  return result as unknown as SettingsMap;
+  return normalizeLegacySettings(result as unknown as SettingsMap);
 }
 
 export function publicSettings() {

@@ -8,18 +8,16 @@ import {
   getDoc,
   getDocs,
   query,
-  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
   where,
   type DocumentData,
-  type DocumentReference,
-  type DocumentSnapshot
 } from 'firebase/firestore';
 import { updateProfile } from 'firebase/auth';
-import { firebaseAuth, firebaseDb, firebaseStorage } from './firebase';
+import { httpsCallable } from 'firebase/functions';
+import { firebaseAuth, firebaseDb, firebaseStorage, firebaseFunctions } from './firebase';
 import { ApiError } from './errors';
 import { localCategories, queryLocalCatalogue } from '../data/staticCatalogue';
 import { DEFAULT_SETTINGS, STATIC_ZONES } from './storeSettings';
@@ -30,7 +28,6 @@ import {
 } from 'firebase/storage';
 import {
   can,
-  OWNER_EMAIL,
   STAFF_ROLES,
   type AdminBespoke,
   type AdminProduct,
@@ -40,7 +37,6 @@ import {
   type Category,
   type InventoryMovement,
   type Order,
-  type OrderItem,
   type Post,
   type PublicProduct,
   type Review,
@@ -181,8 +177,7 @@ async function currentRole(): Promise<Role> {
   const user = firebaseAuth.currentUser;
   if (!user) return 'customer';
   const token = await claims();
-  const data = await readUserDoc(user.uid);
-  return userFrom(user, data, typeof token.role === 'string' ? token.role : undefined).role;
+  return roleOf(typeof token.role === 'string' ? token.role : undefined);
 }
 
 function toApiError(error: unknown, path: string): ApiError {
@@ -190,7 +185,7 @@ function toApiError(error: unknown, path: string): ApiError {
   const code =
     typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : '';
   const message = error instanceof Error ? error.message : 'The atelier database could not complete that request.';
-  if (code === 'permission-denied') {
+  if (code.endsWith('permission-denied')) {
     return new ApiError(
       403,
       'permission_denied',
@@ -198,13 +193,13 @@ function toApiError(error: unknown, path: string): ApiError {
       null
     );
   }
-  if (code === 'unauthenticated') {
+  if (code.endsWith('unauthenticated')) {
     return new ApiError(401, 'unauthenticated', 'Your session has expired. Sign in again.', null);
   }
-  if (code === 'unavailable') {
+  if (code.endsWith('unavailable')) {
     return new ApiError(503, 'unavailable', 'The atelier database is unreachable right now. Check the connection and retry.', null);
   }
-  if (code === 'failed-precondition') {
+  if (code.endsWith('failed-precondition')) {
     return new ApiError(503, 'index_required', message, null);
   }
   console.error('[atelier-data]', path, error);
@@ -390,19 +385,9 @@ async function audit(action: string, entity: string, entityId: string | null, de
 
 function userFrom(fbUser: { uid: string; email: string | null; displayName: string | null; phoneNumber: string | null }, data: DocumentData | null, role?: string): User {
   const email = fbUser.email ?? '';
-  // Mirrors the owner-email fallback in firestore.rules so the console opens
-  // for the owner even before a role claim has been provisioned. An explicit
-  // claim or profile role still wins.
-  const fromClaim = roleOf(role);
-  const fromDoc = roleOf(data?.role);
-  const resolved: Role =
-    fromClaim !== 'customer'
-      ? fromClaim
-      : fromDoc !== 'customer'
-        ? fromDoc
-        : email.toLowerCase() === OWNER_EMAIL
-          ? 'admin'
-          : 'customer';
+  // Privileged roles come only from Firebase custom claims. A Firestore profile
+  // or matching email address is display data, never an authorization source.
+  const resolved = roleOf(role);
   return {
     id: fbUser.uid,
     email,
@@ -557,150 +542,28 @@ function assertEnum(value: string, allowed: string[], label: string): string {
 // ---------------------------------------------------------------------------
 
 async function checkout(body: CheckoutInput, idempotency: string | null): Promise<{ order: Order }> {
-  if (idempotency) {
-    const session = await getDoc(doc(db, 'checkout_sessions', idempotency));
-    if (session.exists()) {
-      const stored = session.data().order as Order | undefined;
-      if (stored) return { order: stored };
-    }
+  if (!idempotency || !/^[A-Za-z0-9_-]{8,80}$/.test(idempotency)) {
+    throw new ApiError(400, 'invalid_idempotency_key', 'Reload checkout and try again.', null);
   }
-  const name = body.customer?.name?.trim();
-  const phone = body.customer?.phone?.trim();
-  if (!name || !phone) throw new ApiError(400, 'invalid_customer', 'Enter your name and phone number.', null);
-  if (!Array.isArray(body.items) || body.items.length === 0) {
-    throw new ApiError(400, 'empty_cart', 'Your bag is empty.', null);
+  try {
+    const callable = httpsCallable<
+      CheckoutInput & { consent: true; idempotencyKey: string },
+      { order: Order; trackingToken: string }
+    >(firebaseFunctions, 'checkout');
+    const result = await callable({ ...body, consent: true, idempotencyKey: idempotency });
+    return { order: { ...result.data.order, trackingToken: result.data.trackingToken } };
+  } catch (error) {
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+    if (code.includes('failed-precondition')) {
+      const details = typeof error === 'object' && error !== null && 'details' in error
+        ? (error as { details?: unknown }).details
+        : null;
+      throw new ApiError(409, 'stock_conflict', 'Some pieces changed while you were checking out.', details);
+    }
+    throw toApiError(error, '/api/checkout');
   }
-  if (body.items.length > 20) throw new ApiError(400, 'too_many_items', 'Please split this into smaller orders.', null);
-
-  const problems: { productId: string; title: string; reason: string }[] = [];
-  const items: OrderItem[] = [];
-  const productIds: string[] = [];
-  let subtotal = 0;
-
-  for (const line of body.items) {
-    const quantity = Math.max(1, Math.min(10, Math.floor(line.quantity)));
-    const snapshot = await getDoc(doc(db, 'products', line.productId));
-    if (!snapshot.exists()) {
-      problems.push({ productId: line.productId, title: line.productId, reason: 'This piece is no longer in the catalogue.' });
-      continue;
-    }
-    const product = productFromDoc(snapshot.id, snapshot.data());
-    if (product.status !== 'active') {
-      problems.push({ productId: product.id, title: product.title, reason: 'This piece has been withdrawn from sale.' });
-      continue;
-    }
-    if (product.price.status !== 'fixed' || product.price.amountPkr === null) {
-      problems.push({ productId: product.id, title: product.title, reason: 'This piece is quoted by the atelier, not sold online.' });
-      continue;
-    }
-    if (product.stock.isPublic && (product.stock.status === 'out_of_stock' || product.stock.status === 'sold')) {
-      problems.push({ productId: product.id, title: product.title, reason: 'This piece is out of stock.' });
-      continue;
-    }
-    let variant: AdminVariant | null = null;
-    if (line.variantId) {
-      variant = (product.variants ?? []).find((row) => row.id === line.variantId) ?? null;
-      if (!variant) {
-        problems.push({ productId: product.id, title: product.title, reason: 'That size is no longer offered.' });
-        continue;
-      }
-      if (variant.stockStatus === 'out_of_stock' || variant.stockStatus === 'sold') {
-        problems.push({ productId: product.id, title: product.title, reason: 'That size is out of stock.' });
-        continue;
-      }
-      if (variant.stockQuantity < quantity) {
-        problems.push({ productId: product.id, title: product.title, reason: 'Not enough stock for that size.' });
-        continue;
-      }
-    } else if (product.stock.isPublic && product.stock.quantity < quantity) {
-      problems.push({ productId: product.id, title: product.title, reason: 'Not enough stock for that quantity.' });
-      continue;
-    }
-    const unit = product.price.amountPkr;
-    const lineTotal = unit * quantity;
-    subtotal += lineTotal;
-    productIds.push(product.id);
-    items.push({
-      id: `${product.id}:${variant?.id ?? 'default'}`,
-      name: product.title,
-      sku: variant?.sku ?? product.sku,
-      quantity,
-      unitPricePkr: unit,
-      lineTotalPkr: lineTotal,
-      options: { size: variant?.size ?? null, colour: variant?.colour ?? product.colour }
-    });
-  }
-
-  if (problems.length > 0) {
-    throw new ApiError(409, 'stock_conflict', 'Some pieces changed while you were checking out.', { items: problems });
-  }
-
-  const zone = STATIC_ZONES.find((entry) => entry.id === body.zoneId) ?? STATIC_ZONES[0];
-  const shipping = zone ? (zone.free_over_pkr !== null && subtotal >= zone.free_over_pkr ? 0 : zone.rate_pkr) : 0;
-  const total = subtotal + shipping;
-  const orderNumber = `LLH-${Date.now().toString(36).toUpperCase()}-${randomToken(4)}`;
-  const createdAt = nowIso();
-  const fbUser = firebaseAuth.currentUser;
-  const trackId = await trackKey(orderNumber, phone);
-  const orderId = `order_${Date.now().toString(36)}_${randomToken(5).toLowerCase()}`;
-
-  const order: Order = {
-    id: orderId,
-    orderNumber,
-    customer: { name, phone, email: body.customer.email?.trim() || null },
-    address: Object.fromEntries(Object.entries(body.address ?? {}).filter(([, value]) => value)) as Record<string, string>,
-    totals: { subtotalPkr: subtotal, shippingPkr: shipping, discountPkr: 0, totalPkr: total },
-    payment: { method: body.paymentMethod === 'bank_transfer' ? 'bank_transfer' : 'cod', status: 'pending' },
-    status: 'placed',
-    note: body.note?.trim() || null,
-    createdAt,
-    updatedAt: createdAt,
-    items,
-    timeline: [{ status: 'placed', note: null, at: createdAt }]
-  };
-
-  await setDoc(doc(db, 'orders', orderId), {
-    ...order,
-    customerUid: fbUser?.uid ?? null,
-    productIds,
-    trackingId: trackId,
-    createdAt,
-    updatedAt: createdAt,
-    _ts: serverTimestamp()
-  });
-
-  await setDoc(doc(db, 'order_tracking', trackId), {
-    orderId,
-    orderNumber,
-    phoneHash: trackId,
-    status: order.status,
-    paymentStatus: order.payment.status,
-    customer: order.customer,
-    address: order.address,
-    totals: order.totals,
-    payment: order.payment,
-    note: order.note,
-    items: order.items,
-    timeline: order.timeline,
-    createdAt,
-    updatedAt: createdAt,
-    _ts: serverTimestamp()
-  });
-
-  if (idempotency) {
-    try {
-      await setDoc(doc(db, 'checkout_sessions', idempotency), {
-        order,
-        orderNumber,
-        createdAt,
-        _ts: serverTimestamp()
-      });
-    } catch (error) {
-      console.warn('[atelier-data] checkout session not recorded:', error);
-    }
-  }
-
-  return { order };
 }
 
 // ---------------------------------------------------------------------------
@@ -996,9 +859,6 @@ async function overview(url: URL) {
 // Finance — purchases and expenses
 // ---------------------------------------------------------------------------
 
-const PURCHASE_CATEGORIES = ['leather', 'hardware', 'lining', 'packaging', 'other'] as const;
-const EXPENSE_CATEGORIES = ['rent', 'utilities', 'salaries', 'marketing', 'shipping', 'repairs', 'other'] as const;
-
 function monthOf(value: string): string {
   // Date-only ledger values are already local calendar dates; avoid a UTC shift.
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value.slice(0, 7);
@@ -1042,37 +902,21 @@ async function createFinanceEntry(kind: 'purchase' | 'expense', body: Record<str
   if (!can(await currentRole(), 'finance:write')) {
     throw new ApiError(403, 'forbidden', 'Your role cannot record money movements.', null);
   }
-  const fbUser = await requireUser();
-  const description = str(body.description).trim();
-  if (description.length < 2 || description.length > 200) {
-    throw new ApiError(400, 'invalid_description', 'Describe what was bought or paid for (2–200 characters).', null);
+  const callable = httpsCallable<Record<string, unknown>, { entry: Record<string, unknown> }>(firebaseFunctions, 'createFinanceEntry');
+  try {
+    return (await callable({
+      kind,
+      description: str(body.description).trim(),
+      category: str(body.category, 'other'),
+      supplier: strOrNull(body.supplier) ?? undefined,
+      amountPkr: pkrAmount(body.amountPkr, kind === 'purchase' ? 'purchase amount' : 'expense amount'),
+      paidAt: paidAtDate(body.paidAt),
+      reference: strOrNull(body.reference) ?? undefined,
+      note: strOrNull(body.note) ?? undefined
+    })).data;
+  } catch (error) {
+    throw toApiError(error, '/api/admin/finance');
   }
-  const allowed: readonly string[] = kind === 'purchase' ? PURCHASE_CATEGORIES : EXPENSE_CATEGORIES;
-  const rawCategory = str(body.category);
-  const entry = {
-    kind,
-    category: allowed.includes(rawCategory) ? rawCategory : 'other',
-    supplier: strOrNull(body.supplier)?.slice(0, 120) ?? null,
-    description,
-    amountPkr: pkrAmount(body.amountPkr, kind === 'purchase' ? 'purchase amount' : 'expense amount'),
-    paidAt: paidAtDate(body.paidAt),
-    reference: strOrNull(body.reference)?.slice(0, 80) ?? null,
-    note: strOrNull(body.note)?.slice(0, 500) ?? null,
-    createdAt: nowIso(),
-    recordedByEmail: fbUser.email ?? null,
-    recordedByUid: fbUser.uid
-  };
-  const ref = await addDoc(collection(db, kind === 'purchase' ? 'purchases' : 'expenses'), {
-    ...entry,
-    _ts: serverTimestamp()
-  });
-  await audit(kind === 'purchase' ? 'finance.purchase' : 'finance.expense', kind, ref.id, {
-    description: entry.description,
-    amountPkr: entry.amountPkr,
-    category: entry.category,
-    paidAt: entry.paidAt
-  });
-  return { entry: { id: ref.id, ...entry } };
 }
 
 async function financeSummary(url: URL) {
@@ -1237,156 +1081,12 @@ async function adminOrders(url: URL) {
 // confirmed online orders draw from one ledger.
 async function changeOrderStatus(id: string, body: Record<string, unknown>) {
   const status = assertEnum(str(body.status), ORDER_STATUSES, 'That order status');
-  const note = strOrNull(body.note);
-  const at = nowIso();
-  const fbUser = firebaseAuth.currentUser;
-  const orderRef = doc(db, 'orders', id);
-
-  const result = await runTransaction(db, async (tx) => {
-    const snapshot = await tx.get(orderRef);
-    if (!snapshot.exists()) throw new ApiError(404, 'not_found', 'That order could not be found.', null);
-    const stored = (snapshot.data() ?? {}) as DocumentData;
-    const existing = orderFrom(snapshot.id, stored);
-    const wasDeducted = stored.stockDeducted === true;
-    const direction: 'out' | 'in' | null =
-      status === 'confirmed' && !wasDeducted
-        ? 'out'
-        : status === 'cancelled' && wasDeducted
-          ? 'in'
-          : null;
-    const timeline = [...existing.timeline, { status, note, at }];
-
-    const productWrites: { ref: DocumentReference; data: Record<string, unknown> }[] = [];
-    const movements: Record<string, unknown>[] = [];
-
-    if (direction) {
-      const refs = existing.items.map((item) => doc(db, 'products', item.id.split(':')[0]));
-      const snapshots: DocumentSnapshot[] = [];
-      for (const productRef of refs) snapshots.push(await tx.get(productRef));
-
-      snapshots.forEach((productSnapshot, index) => {
-        const item = existing.items[index];
-        const quantity = item.quantity;
-        const rawVariant = item.id.split(':')[1];
-        const variantId = rawVariant && rawVariant !== 'default' ? rawVariant : null;
-        if (!productSnapshot.exists()) {
-          if (direction === 'out') {
-            throw new ApiError(
-              409,
-              'missing_product',
-              `${item.name} is no longer in the catalogue. Restore the piece before confirming.`,
-              null
-            );
-          }
-          return;
-        }
-        const product = productFromDoc(productSnapshot.id, (productSnapshot.data() ?? {}) as DocumentData);
-        const variants = product.variants ?? [];
-        const variant = variantId ? variants.find((row) => row.id === variantId) ?? null : null;
-
-        if (direction === 'out') {
-          if (!product.stock.isPublic && !variant) return;
-          if (variantId && variants.length > 0 && !variant) {
-            throw new ApiError(409, 'variant_missing', `That size of ${product.title} is no longer offered.`, null);
-          }
-          if (variant && variant.stockQuantity < quantity) {
-            throw new ApiError(
-              409,
-              'out_of_stock',
-              `Only ${variant.stockQuantity} left of ${product.title} in that size.`,
-              null
-            );
-          }
-          if (!variant && product.stock.quantity < quantity) {
-            throw new ApiError(409, 'out_of_stock', `Only ${product.stock.quantity} left of ${product.title}.`, null);
-          }
-        } else if (!product.stock.isPublic && !variant) {
-          return;
-        }
-
-        const delta = direction === 'out' ? -quantity : quantity;
-        const nextVariants = variant
-          ? variants.map((row) => {
-              if (row.id !== variant.id) return row;
-              const next = row.stockQuantity + delta;
-              return {
-                ...row,
-                stockQuantity: next,
-                stockStatus: next <= 0 ? 'out_of_stock' : next <= 5 ? 'low_stock' : 'in_stock'
-              };
-            })
-          : variants;
-        const nextQuantity = product.stock.quantity + delta;
-        const nextStatus: StockStatus =
-          nextQuantity <= 0 ? 'out_of_stock' : nextQuantity <= 5 ? 'low_stock' : 'in_stock';
-
-        productWrites.push({
-          ref: refs[index],
-          data: {
-            variants: nextVariants,
-            stock: {
-              ...product.stock,
-              quantity: nextQuantity,
-              status: nextStatus,
-              label: stockLabel(nextStatus)
-            },
-            updatedAt: at
-          }
-        });
-        movements.push({
-          productId: product.id,
-          variantId: variant?.id ?? null,
-          delta,
-          reason: direction === 'out' ? 'order_confirmed' : 'order_cancelled',
-          note: existing.orderNumber,
-          size: variant?.size ?? null,
-          colour: variant?.colour ?? product.colour,
-          actorEmail: fbUser?.email ?? null,
-          createdAt: at,
-          _ts: serverTimestamp()
-        });
-      });
-    }
-
-    tx.update(orderRef, {
-      status,
-      timeline,
-      updatedAt: at,
-      _ts: serverTimestamp(),
-      ...(direction === 'out' ? { stockDeducted: true, stockDeductedAt: at } : {}),
-      ...(direction === 'in' ? { stockDeducted: false, stockReturnedAt: at } : {})
-    });
-    const trackId = str(stored.trackingId);
-    if (trackId) {
-      tx.update(doc(db, 'order_tracking', trackId), { status, timeline, updatedAt: at });
-    }
-    for (const write of productWrites) tx.update(write.ref, write.data);
-    for (const movement of movements) {
-      tx.set(doc(collection(db, 'inventory_movements')), movement);
-    }
-
-    return {
-      previous: existing.status,
-      deducted: direction === 'out',
-      restocked: direction === 'in',
-      order: orderFrom(id, {
-        ...stored,
-        status,
-        timeline,
-        updatedAt: at,
-        ...(direction === 'out' ? { stockDeducted: true } : {})
-      })
-    };
-  });
-
-  await audit('order.status_changed', 'order', id, {
-    from: result.previous,
-    to: status,
-    note,
-    stockDeducted: result.deducted || undefined,
-    stockReturned: result.restocked || undefined
-  });
-  return { order: result.order };
+  const callable = httpsCallable<{ orderId: string; status: string; note?: string }, { ok: boolean }>(firebaseFunctions, 'updateOrderStatus');
+  try {
+    return (await callable({ orderId: id, status, note: strOrNull(body.note) ?? undefined })).data;
+  } catch (error) {
+    throw toApiError(error, '/api/admin/orders/status');
+  }
 }
 
 async function adminBespoke(url: URL) {
@@ -1558,62 +1258,21 @@ async function savePost(id: string | null, body: Record<string, unknown>) {
 }
 
 async function adjustStock(id: string, body: Record<string, unknown>) {
-  const delta = Math.trunc(num(body.delta));
-  if (!delta) throw new ApiError(400, 'invalid_delta', 'Enter a stock change other than zero.', null);
-  const variantId = strOrNull(body.variantId);
-  const reason = str(body.reason, 'correction');
-  const note = strOrNull(body.note);
-
-  const result = await runTransaction(db, async (tx) => {
-    const productRef = doc(db, 'products', id);
-    const snapshot = await tx.get(productRef);
-    if (!snapshot.exists()) throw new ApiError(404, 'not_found', 'That piece could not be found.', null);
-    const product = productFromDoc(snapshot.id, snapshot.data());
-    let variants: AdminVariant[] = product.variants ?? [];
-    let stockQuantity = product.stock.quantity;
-    if (variantId) {
-      const variant = (product.variants ?? []).find((row) => row.id === variantId);
-      if (!variant) throw new ApiError(404, 'variant_not_found', 'That size could not be found.', null);
-      const next = Math.max(0, variant.stockQuantity + delta);
-      variants = (product.variants ?? []).map((row) =>
-        row.id === variantId
-          ? { ...row, stockQuantity: next, stockStatus: next <= 0 ? 'out_of_stock' : next <= 5 ? 'low_stock' : 'in_stock' }
-          : row
-      );
-      stockQuantity = variants.reduce((sum, row) => sum + row.stockQuantity, 0);
-    } else {
-      stockQuantity = Math.max(0, product.stock.quantity + delta);
-    }
-    const status: StockStatus =
-      stockQuantity <= 0 ? 'out_of_stock' : stockQuantity <= 5 ? 'low_stock' : 'in_stock';
-    tx.update(productRef, {
-      variants,
-      stock: {
-        status: product.stock.isPublic ? status : 'availability_to_confirm',
-        quantity: stockQuantity,
-        label: product.stock.isPublic ? stockLabel(status) : 'Made to order',
-        isPublic: product.stock.isPublic
-      },
-      updatedAt: nowIso()
-    });
-    return { product, variants };
-  });
-
-  const variant = variantId ? (result.variants ?? []).find((row) => row.id === variantId) ?? null : null;
-  await addDoc(collection(db, 'inventory_movements'), {
-    productId: id,
-    variantId,
-    delta,
-    reason,
-    note,
-    size: variant?.size ?? null,
-    colour: variant?.colour ?? result.product.colour,
-    actorEmail: firebaseAuth.currentUser?.email ?? null,
-    createdAt: nowIso(),
-    _ts: serverTimestamp()
-  });
-  await audit('stock.adjusted', 'stock', id, { delta, variantId, reason, note });
-  return { ok: true };
+  const callable = httpsCallable<
+    { productId: string; delta: number; variantId?: string; reason: string; note?: string },
+    { ok: boolean }
+  >(firebaseFunctions, 'inventoryAdjust');
+  try {
+    return (await callable({
+      productId: id,
+      delta: Math.trunc(num(body.delta)),
+      variantId: strOrNull(body.variantId) ?? undefined,
+      reason: str(body.reason, 'correction'),
+      note: strOrNull(body.note) ?? undefined
+    })).data;
+  } catch (error) {
+    throw toApiError(error, '/api/admin/inventory/adjust');
+  }
 }
 
 async function movements(id: string) {
@@ -1642,7 +1301,7 @@ async function saveVariants(id: string, body: Record<string, unknown>) {
   if (!snapshot.exists()) throw new ApiError(404, 'not_found', 'That piece could not be found.', null);
   const product = productFromDoc(snapshot.id, snapshot.data());
   const variants: AdminVariant[] = rows.map((row, index) => ({
-    id: (product.variants ?? [])[index]?.id ?? `variant-${randomToken(4).toLowerCase()}`,
+    id: str((product.variants ?? [])[index]?.id, 'variant-' + randomToken(4).toLowerCase()),
     sku: strOrNull(row.sku) ?? (product.variants ?? [])[index]?.sku ?? null,
     size: strOrNull(row.size),
     colour: strOrNull(row.colour),
@@ -1650,15 +1309,11 @@ async function saveVariants(id: string, body: Record<string, unknown>) {
     stockQuantity: Math.max(0, num(row.stockQuantity)),
     stockStatus: stockStatus(row.stockStatus)
   }));
-  const quantity = variants.length > 0 ? variants.reduce((sum, row) => sum + row.stockQuantity, 0) : product.stock.quantity;
-  const status: StockStatus = quantity <= 0 ? 'out_of_stock' : quantity <= 5 ? 'low_stock' : 'in_stock';
-  await updateDoc(doc(db, 'products', id), {
-    variants,
-    stock: { ...product.stock, quantity, status: product.stock.isPublic ? status : 'availability_to_confirm', label: product.stock.isPublic ? stockLabel(status) : 'Made to order' },
-    updatedAt: nowIso()
-  });
-  await audit('product.variants_updated', 'product', id, { rows: variants.length });
-  return { product: productFromDoc(id, { ...snapshot.data(), variants }) };
+  const callable = httpsCallable<{ productId: string; variants: AdminVariant[] }, { ok: boolean }>(firebaseFunctions, 'saveProductVariants');
+  try { await callable({ productId: id, variants }); }
+  catch (error) { throw toApiError(error, '/api/admin/product-variants'); }
+  const refreshed = await getDoc(doc(db, 'products', id));
+  return { product: productFromDoc(id, refreshed.data() ?? {}) };
 }
 
 async function uploadImage(id: string, body: FormData, folder: 'product_images' | 'post_images') {
@@ -1684,203 +1339,27 @@ async function uploadImage(id: string, body: FormData, folder: 'product_images' 
 // ---------------------------------------------------------------------------
 
 async function recordPosSale(body: Record<string, unknown>) {
-  const fbUser = await requireUser();
-  const mayOverridePrice = can(await currentRole(), 'pos:price');
-  const lines = (Array.isArray(body.items) ? body.items : []) as Record<string, unknown>[];
-  if (lines.length === 0) throw new ApiError(400, 'empty_sale', 'Add at least one piece to the sale.', null);
-  if (lines.length > 40) throw new ApiError(400, 'too_many_lines', 'Split this sale into smaller tickets.', null);
-
-  const paymentMethod = ['cash', 'card', 'bank_transfer'].includes(str(body.paymentMethod))
-    ? str(body.paymentMethod)
-    : 'cash';
-  const taxPct = Math.min(30, Math.max(0, num(body.taxPct)));
-  const note = strOrNull(body.note);
-  const createdAt = nowIso();
-  const saleNumber = `POS-${Date.now().toString(36).toUpperCase()}-${randomToken(3)}`;
-
-  const seen = new Set<string>();
-  for (const line of lines) {
-    const key = `${str(line.productId)}:${strOrNull(line.variantId) ?? 'default'}`;
-    if (seen.has(key)) throw new ApiError(400, 'duplicate_line', 'The same size appears twice. Combine the quantities.', null);
-    seen.add(key);
+  if (!can(await currentRole(), 'orders:write')) {
+    throw new ApiError(403, 'forbidden', 'Your role cannot record counter sales.', null);
   }
-
-  return runTransaction(db, async (tx) => {
-    const refs = lines.map((line) => doc(db, 'products', str(line.productId)));
-    const snapshots: DocumentSnapshot[] = [];
-    for (const productRef of refs) snapshots.push(await tx.get(productRef));
-
-    const saleItems: {
-      productId: string;
-      name: string;
-      sku: string | null;
-      variantId: string | null;
-      size: string | null;
-      colour: string | null;
-      quantity: number;
-      unitPricePkr: number;
-      lineTotalPkr: number;
-    }[] = [];
-    let subtotal = 0;
-
-    const writes: { ref: typeof refs[number]; data: Record<string, unknown> }[] = [];
-    const movements: Record<string, unknown>[] = [];
-    const priceOverrides: { productId: string; size: string | null; cataloguePkr: number | null; chargedPkr: number }[] = [];
-
-    lines.forEach((line, index) => {
-      const snapshot = snapshots[index];
-      if (!snapshot.exists()) {
-        throw new ApiError(409, 'missing_product', 'One of the pieces is no longer in the catalogue.', null);
-      }
-      const product = productFromDoc(snapshot.id, (snapshot.data() ?? {}) as DocumentData);
-      const quantity = Math.max(1, Math.min(20, Math.floor(num(line.quantity, 1))));
-      if (product.status !== 'active') {
-        throw new ApiError(409, 'inactive_product', `${product.title} has been archived.`, null);
-      }
-      if (product.price.status === 'sold') {
-        throw new ApiError(409, 'sold', `${product.title} is marked sold and cannot be rung up again.`, null);
-      }
-      if (product.price.status !== 'fixed' && !mayOverridePrice) {
-        throw new ApiError(409, 'not_sellable', `${product.title} is a quoted piece. Only the owner or an admin can set its price at the counter.`, null);
-      }
-      const tracksStock = product.stock.isPublic;
-      if (tracksStock && (product.stock.status === 'out_of_stock' || product.stock.status === 'sold')) {
-        throw new ApiError(409, 'out_of_stock', `${product.title} is marked out of stock.`, null);
-      }
-
-      const variants = product.variants ?? [];
-      const variantId = strOrNull(line.variantId);
-      let variant: AdminVariant | null = null;
-      if (variants.length > 0) {
-        if (!variantId) {
-          throw new ApiError(409, 'variant_required', `Choose a size for ${product.title}.`, null);
-        }
-        variant = variants.find((row) => row.id === variantId) ?? null;
-        if (!variant) throw new ApiError(409, 'variant_missing', `That size of ${product.title} is no longer offered.`, null);
-        if (tracksStock && (variant.stockStatus === 'out_of_stock' || variant.stockStatus === 'sold')) {
-          throw new ApiError(409, 'out_of_stock', `That size of ${product.title} is out of stock.`, null);
-        }
-        if (tracksStock && variant.stockQuantity < quantity) {
-          throw new ApiError(409, 'out_of_stock', `Only ${variant.stockQuantity} left of ${product.title} in that size.`, null);
-        }
-      } else if (tracksStock && product.stock.quantity < quantity) {
-        throw new ApiError(409, 'out_of_stock', `Only ${product.stock.quantity} left of ${product.title}.`, null);
-      }
-
-      const cataloguePrice = variant?.pricePkr ?? product.price.amountPkr;
-      const requestedPrice = numOrNull(line.unitPricePkr);
-      let unitPrice: number;
-      if (requestedPrice !== null) {
-        if (!mayOverridePrice) {
-          throw new ApiError(403, 'price_forbidden', 'Only the owner or an admin can change the selling price. Set the price in Catalogue instead.', null);
-        }
-        if (!Number.isFinite(requestedPrice) || requestedPrice <= 0) {
-          throw new ApiError(400, 'invalid_price', `Enter a selling price for ${product.title}.`, null);
-        }
-        unitPrice = Math.round(requestedPrice);
-        if (unitPrice !== cataloguePrice) {
-          priceOverrides.push({
-            productId: product.id,
-            size: variant?.size ?? null,
-            cataloguePkr: cataloguePrice,
-            chargedPkr: unitPrice
-          });
-        }
-      } else {
-        if (cataloguePrice === null) {
-          throw new ApiError(409, 'no_price', `${product.title} is priced on request. Enter the agreed price.`, null);
-        }
-        unitPrice = cataloguePrice;
-      }
-      const lineTotal = unitPrice * quantity;
-      subtotal += lineTotal;
-
-      if (tracksStock) {
-        const nextVariants = variant
-          ? variants.map((row) => {
-              if (row.id !== variantId) return row;
-              const next = row.stockQuantity - quantity;
-              return {
-                ...row,
-                stockQuantity: next,
-                stockStatus: next <= 0 ? 'out_of_stock' : next <= 5 ? 'low_stock' : 'in_stock'
-              };
-            })
-          : variants;
-        const nextQuantity = product.stock.quantity - quantity;
-        const nextStatus: StockStatus =
-          nextQuantity <= 0 ? 'out_of_stock' : nextQuantity <= 5 ? 'low_stock' : 'in_stock';
-
-        writes.push({
-          ref: refs[index],
-          data: {
-            variants: nextVariants,
-            stock: { ...product.stock, quantity: nextQuantity, status: nextStatus, label: stockLabel(nextStatus) },
-            updatedAt: createdAt
-          }
-        });
-        movements.push({
-          productId: product.id,
-          variantId,
-          delta: -quantity,
-          reason: 'sale',
-          note: `POS ${saleNumber}`,
-          size: variant?.size ?? null,
-          colour: variant?.colour ?? product.colour,
-          actorEmail: fbUser.email ?? null,
-          createdAt,
-          _ts: serverTimestamp()
-        });
-      }
-      saleItems.push({
-        productId: product.id,
-        name: product.title,
-        sku: variant?.sku ?? product.sku,
-        variantId,
-        size: variant?.size ?? null,
-        colour: variant?.colour ?? product.colour,
-        quantity,
-        unitPricePkr: unitPrice,
-        lineTotalPkr: lineTotal
-      });
-    });
-
-    const discountPkr = Math.max(0, Math.min(num(body.discountPkr), subtotal));
-    const taxPkr = Math.round((subtotal - discountPkr) * taxPct) / 100;
-    const totalPkr = subtotal - discountPkr + taxPkr;
-
-    const saleRef = doc(collection(db, 'pos_sales'));
-    const sale = {
-      saleNumber,
-      status: 'completed',
-      items: saleItems,
-      totals: { subtotalPkr: subtotal, discountPkr, taxPkr, totalPkr },
-      paymentMethod,
-      cashierEmail: fbUser.email ?? null,
-      cashierUid: fbUser.uid,
-      note,
-      createdAt,
-      _ts: serverTimestamp()
-    };
-    tx.set(saleRef, sale);
-    for (const write of writes) tx.update(write.ref, write.data);
-    tx.set(doc(collection(db, 'audit_logs')), {
-      action: 'pos.sale',
-      entity: 'pos_sale',
-      entityId: saleRef.id,
-      details: { saleNumber, totalPkr, items: saleItems.length, paymentMethod, priceOverrides },
-      actorEmail: fbUser.email ?? null,
-      actorUid: fbUser.uid,
-      ip: null,
-      createdAt,
-      _ts: serverTimestamp()
-    });
-    for (const movement of movements) {
-      tx.set(doc(collection(db, 'inventory_movements')), movement);
+  const callable = httpsCallable<Record<string, unknown>, { sale: Record<string, unknown> }>(firebaseFunctions, 'recordPosSale');
+  try {
+    return (await callable({
+      items: Array.isArray(body.items) ? body.items : [],
+      paymentMethod: ['cash', 'card', 'bank_transfer'].includes(str(body.paymentMethod)) ? str(body.paymentMethod) : 'cash',
+      taxPct: Math.min(30, Math.max(0, num(body.taxPct))),
+      discountPkr: Math.max(0, num(body.discountPkr)),
+      note: strOrNull(body.note) ?? undefined
+    })).data;
+  } catch (error) {
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+    if (code.endsWith('failed-precondition')) {
+      throw new ApiError(409, 'pos_conflict', error instanceof Error ? error.message : 'The sale could not be completed.', null);
     }
-
-    return { sale: { id: saleRef.id, ...sale, createdAt } };
-  });
+    throw toApiError(error, '/api/pos/sales');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2012,29 +1491,21 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
 
   // ---- Order tracking ----------------------------------------------------
   if (path === '/api/orders/track' && method === 'GET') {
+    const token = url.searchParams.get('token') ?? '';
+    if (token) {
+      if (!/^[a-f0-9]{64}$/.test(token)) throw new ApiError(400, 'invalid_tracking_token', 'The tracking link is not valid.', null);
+      const snapshot = await getDoc(doc(db, 'order_tracking', token));
+      if (!snapshot.exists()) throw new ApiError(404, 'not_found', 'This private tracking link is invalid or expired.', null);
+      const data = snapshot.data();
+      return { order: orderFrom(str(data.orderId), data) };
+    }
     const number = url.searchParams.get('number') ?? '';
     const phone = url.searchParams.get('phone') ?? '';
-    if (!number.trim() || !phone.trim()) throw new ApiError(400, 'missing_lookup', 'Enter the order number and phone.', null);
+    if (!number.trim() || !phone.trim()) throw new ApiError(400, 'missing_lookup', 'Use the private tracking link from your order confirmation.', null);
     const key = await trackKey(number, phone);
     const snapshot = await getDoc(doc(db, 'order_tracking', key));
     if (!snapshot.exists()) throw new ApiError(404, 'not_found', 'No order matches that number and phone.', null);
-    const data = snapshot.data();
-    return {
-      order: {
-        id: str(data.orderId),
-        orderNumber: str(data.orderNumber),
-        customer: data.customer,
-        address: data.address,
-        totals: data.totals,
-        payment: data.payment,
-        status: str(data.status),
-        note: strOrNull(data.note),
-        createdAt: iso(data.createdAt),
-        updatedAt: iso(data.updatedAt),
-        items: data.items ?? [],
-        timeline: data.timeline ?? []
-      } as Order
-    };
+    return { order: orderFrom(str(snapshot.data().orderId), snapshot.data()) };
   }
 
   // ---- Bespoke -----------------------------------------------------------
@@ -2152,11 +1623,12 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
     const existing = (await loadAllProducts()).find((item) => item.id === id);
     if (!existing) throw new ApiError(404, 'not_found', 'That piece could not be found.', null);
     const at = nowIso();
-    await setDoc(
-      doc(db, 'products', id),
-      { ...existing, status: archive ? 'archived' : 'active', archivedAt: archive ? at : null, updatedAt: at, _ts: serverTimestamp() },
-      { merge: true }
-    );
+    await updateDoc(doc(db, 'products', id), {
+      status: archive ? 'archived' : 'active',
+      archivedAt: archive ? at : null,
+      updatedAt: at,
+      _ts: serverTimestamp()
+    });
     await audit(archive ? 'product.archived' : 'product.restored', 'product', id, { title: existing.title });
     return { ok: true };
   }
@@ -2231,9 +1703,13 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
     if (!base) throw new ApiError(404, 'not_found', 'That piece could not be found.', null);
     const body = (options.body ?? {}) as Record<string, unknown>;
     const product = productWrite(id, body, base);
-    await setDoc(doc(db, 'products', id), product, { merge: true });
+    const catalogueFields: Record<string, unknown> = { ...product };
+    delete catalogueFields.stock;
+    delete catalogueFields.variants;
+    delete catalogueFields.origin;
+    await updateDoc(doc(db, 'products', id), { ...catalogueFields, _ts: serverTimestamp() });
     await audit('product.updated', 'product', id, { fields: Object.keys(body), title: product.title });
-    return { product };
+    return { product: { ...product, stock: base.stock, variants: base.variants } };
   }
   if (productDetailAdmin && method === 'DELETE') {
     const id = decodeURIComponent(productDetailAdmin[1]);
@@ -2277,14 +1753,9 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
   if (orderPayment && method === 'PATCH') {
     const id = decodeURIComponent(orderPayment[1]);
     const status = assertEnum(str(((options.body ?? {}) as Record<string, unknown>).status), PAYMENT_STATUSES, 'That payment status');
-    const snapshot = await getDoc(doc(db, 'orders', id));
-    if (!snapshot.exists()) throw new ApiError(404, 'not_found', 'That order could not be found.', null);
-    const payment = { ...((snapshot.data().payment ?? {}) as Record<string, unknown>), status };
-    await updateDoc(doc(db, 'orders', id), { payment, updatedAt: nowIso() });
-    const trackId = str(snapshot.data().trackingId);
-    if (trackId) await updateDoc(doc(db, 'order_tracking', trackId), { paymentStatus: status, payment, updatedAt: nowIso() });
-    await audit('order.payment_changed', 'order', id, { status });
-    return { ok: true };
+    const callable = httpsCallable<{ orderId: string; status: string }, { ok: boolean }>(firebaseFunctions, 'updateOrderPayment');
+    try { return (await callable({ orderId: id, status })).data; }
+    catch (error) { throw toApiError(error, '/api/admin/orders/payment'); }
   }
   const orderDetail = path.match(/^\/api\/admin\/orders\/([^/]+)$/);
   if (orderDetail && method === 'GET') {
@@ -2358,21 +1829,23 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
     return adminUsers();
   }
   if (path === '/api/admin/users' && method === 'POST') {
-    throw new ApiError(
-      501,
-      'admin_sdk_required',
-      'Creating a staff sign-in needs the Firebase Admin SDK (a Cloud Function). Enable billing and deploy the staff function, or provision the account in the Firebase console.',
-      null
-    );
+    const createStaff = httpsCallable<Record<string, unknown>, unknown>(firebaseFunctions, 'staffCreate');
+    try {
+      return (await createStaff((options.body ?? {}) as Record<string, unknown>)).data;
+    } catch (error) {
+      console.error('[atelier-data] staff creation failed:', error);
+      throw new ApiError(400, 'staff_create_failed', 'The staff account could not be created. Check the details and your Super Admin access.', null);
+    }
   }
   const userPatch = path.match(/^\/api\/admin\/users\/([^/]+)$/);
   if (userPatch && method === 'PATCH') {
-    throw new ApiError(
-      501,
-      'admin_sdk_required',
-      'Role changes must update signed token claims, which needs the Firebase Admin SDK. Provision the change with the staff function.',
-      null
-    );
+    const updateStaff = httpsCallable<Record<string, unknown>, unknown>(firebaseFunctions, 'staffUpdate');
+    try {
+      return (await updateStaff({ ...(options.body as Record<string, unknown> ?? {}), uid: decodeURIComponent(userPatch[1]) })).data;
+    } catch (error) {
+      console.error('[atelier-data] staff update failed:', error);
+      throw new ApiError(400, 'staff_update_failed', 'The staff account could not be updated. Check the change and your Super Admin access.', null);
+    }
   }
   if (path === '/api/admin/audit' && method === 'GET') {
     const limit = Math.min(500, Number(url.searchParams.get('limit')) || 100);

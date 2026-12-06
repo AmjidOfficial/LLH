@@ -10,7 +10,7 @@ export function AtelierList() {
     event.preventDefault();
     const clean = email.trim();
     if (!clean) return;
-    const message = `Assalam-o-Alaikum, please add me to the Legacy Leathers atelier list. My email: ${clean}`;
+    const message = `Assalam-o-Alaikum, please add me to the Legacy Leather House atelier list. My email: ${clean}`;
     window.open(waLink(message), '_blank', 'noopener,noreferrer');
     setSent(true);
   }

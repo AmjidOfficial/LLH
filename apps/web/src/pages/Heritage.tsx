@@ -16,7 +16,7 @@ export function HeritagePage() {
             </span>
           </>
         }
-        lead="Legacy Leathers works from Afghan Colony, Peshawar. The house mark carries “Since 1998”, as recorded on the original plaque. Today the atelier serves customers directly, by WhatsApp and by measured commission."
+        lead="Legacy Leather House works from Zaryab Colony, Peshawar. The house mark carries “Since 1998”, as recorded on the original plaque. Today the atelier serves customers directly, by WhatsApp and by measured commission."
         breadcrumb={[{ label: 'Home', to: '/' }, { label: 'Heritage' }]}
       />
 
@@ -46,7 +46,7 @@ export function HeritagePage() {
               <WhatsAppLink
                 className="btn btn--outline"
                 label="Speak to the atelier"
-                message="Assalam-o-Alaikum, I would like to know more about Legacy Leathers."
+                message="Assalam-o-Alaikum, I would like to know more about Legacy Leather House."
               />
             </div>
           </div>
@@ -75,9 +75,9 @@ export function HeritagePage() {
             <li>
               <span className="timeline__dot" />
               <div>
-                <strong>Today · Afghan Colony</strong>
+                <strong>Today · Zaryab Colony</strong>
                 <p>
-                  The atelier works from Afghan Colony, Peshawar, cutting jackets, long coats and
+                  The atelier works from Zaryab Colony, Peshawar, cutting jackets, long coats and
                   bespoke pieces in leather, suede and lined finishes.
                 </p>
               </div>

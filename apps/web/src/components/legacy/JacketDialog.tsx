@@ -55,7 +55,7 @@ export function JacketDialog({
   const inquiry = useMemo(
     () =>
       [
-        'LEGACY LEATHERS — JACKET INQUIRY',
+        'LEGACY LEATHER HOUSE — JACKET INQUIRY',
         `${jacket.title} — ${jacket.tagline}`,
         `Size: ${size}`,
         `Fit: ${fit}`,

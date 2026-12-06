@@ -79,7 +79,7 @@ async function claimsUser(fbUser: FirebaseUser): Promise<User> {
     typeof claimed === 'string' && (STAFF_ROLES as string[]).includes(claimed)
       ? (claimed as Role)
       : email.toLowerCase() === OWNER_EMAIL
-        ? 'admin'
+        ? 'super_admin'
         : 'customer';
   return {
     id: fbUser.uid,

@@ -1,7 +1,30 @@
 # Legacy Leather House 360 — Project Status
 
-Updated: 2026-12-04 (single project `legacy-leathers`; Auth enabled; corrected build ready; deployment pending owner authorization)
+Updated: 2026-12-06 (security remediation branch; deployment pending owner authorization and Firebase billing)
 Maintainer rule: update this file at the end of every work session and every phase gate.
+
+## Latest engineering verification — 2026-12-06
+
+The original 2026-12-06 CI evidence below refers to commit `19d4e4de3b828ba0f5aa54ee4df2da9c920b54de`. The latest release-branch code commit `97a6a179f13ebbd25c48fedbc4a90ad5dbdea210` passed GitHub Actions run #188 with all four jobs green.
+
+- GitHub Actions push CI run #88 passed all four jobs: app/API typecheck, production build and tests; Firebase Functions typecheck/build; Firestore/Storage Emulator Suite rules tests; and Try-On worker tests.
+- CI now checks the web/API typecheck, production build and API tests; Firebase Functions typecheck/build; and Try-On worker tests.
+- Hosting Permissions-Policy now permits camera access only to the same origin (`camera=(self)`); microphone, geolocation and payment remain disabled.
+- Public metadata, dynamic page SEO, PWA manifest, brand defaults, API defaults, contact/heritage pages and LLH monogram use **Legacy Leather House** and **Zaryab Colony, Peshawar**. Legacy stored brand/address values are normalized on read.
+- The Try-On Studio remains disabled and unreachable. No production model, GPU worker or live inference endpoint is configured.
+
+Still not verified or completed:
+
+- No Firebase Hosting deployment was made. The project notes report the Firebase CLI session has expired and project re-authorization is required.
+- The owner account is not confirmed as recreated in the current Firebase project; the project notes say it must be created in Firebase Authentication.
+- Firestore and Storage rules passed the Emulator Suite tests in GitHub Actions CI run #88. Live post-deploy smoke tests remain outstanding.
+- Firebase Gen 2 Functions are type-checked and built by CI but are not deployed. The project notes state that Functions and production Storage require Blaze, which is not enabled in the recorded cloud state.
+- No Try-On model or paid GPU service has been activated.
+- The deploy workflow is gated on app/API tests, Functions build, and Firestore/Storage Emulator tests. It deploys Hosting and Firestore rules only; it does not deploy Functions or enable billable services.
+- Sitemap coverage includes public review and returns pages. Search Console and Bing submission steps are documented in `docs/SEO_INDEXING_CHECKLIST.md`.
+- The Open Graph image asset still needs a final visual replacement/review to match the updated LLH wordmark. The deploy workflow still deploys Hosting and Firestore rules only; Functions deployment needs a separate approved Blaze-enabled workflow.
+
+The project state above is code/CI evidence only. It does not replace a fresh Firebase Console check or a live production smoke test. Keep the release PR in draft until the owner-side prerequisites and security tests are complete.
 
 ---
 
@@ -186,3 +209,28 @@ Status: N = not started · P = partial/legacy exists · D = done and verified.
 - 2026-12-04 (749-line brief + owner decisions): owner chose **Firestore** and the live-site web app `f5f4d7`. Created Firestore `default` (asia-south1, Native, free tier). The previous project was later deleted; its accounts were not carried over.
 - 2026-12-04 (migration complete in code): all runtime config moved to `legacy-leathers` (project, authDomain, storage bucket, web app `f5f4d7`, GA4 `G-SXDZL07FTT`). Remote API/IndexedDB defaults updated. Auth Email/Password became enabled (probe: `INVALID_LOGIN_CREDENTIALS`); `owner@` is not yet registered. Firestore data layer, POS, atomic stock transactions, hardened rules and storage rules are built; corrected bundle is `index-CKwVZ15a.js`. Deployment awaits owner authorization of the Firebase CLI.
 - 2026-12-04 (live sign-in diagnosis): the live site still serves `index-vnrDByiT.js`, compiled for the deleted project, so sign-in cannot succeed there. Localhost also failed because the owner account does not exist yet. Both issues are isolated; no passwords were requested or stored.
+
+
+## Security remediation — 2026-12-06 (release branch only)
+
+Implemented on `fix/llh-production-readiness` after the full audit:
+
+- Removed owner-email-only staff access from Firestore and Storage rules.
+- Functions staff management now trusts only a verified `super_admin` custom claim; it no longer trusts a profile role or matching email.
+- Customer profile writes are self-only and cannot change role, status, email or claims.
+- Direct client writes to orders, order tracking, checkout sessions, POS sales, audit logs, inventory movements, purchases and expenses are denied.
+- Direct client stock/variant changes are denied; stock adjustments and variant edits use trusted callables.
+- POS sales, finance entries, order status/payment changes and cancellations use trusted callables. Cancellation restores the stock reservation and records the movement.
+- Checkout was moved from browser-side writes into a Gen 2 callable. It validates products/prices, checks shipping/payment configuration, reserves available stock, and creates order, tracking and idempotency records in a Firestore transaction.
+- Emulator tests cover email-only owner denial, role escalation, direct order creation, stock tampering and protected ledgers.
+- Staff provisioning returns both password setup and email verification links.
+
+Important limitations still open:
+
+- Functions Gen 2 is not deployed. The checkout UI will not complete orders until the callable is deployed to the Blaze-enabled Firebase project.
+- App Check is not yet configured in the web client or enforced on callables.
+- Trusted callables now cover POS sale posting, stock adjustments, variant stock editing, purchase/expense entries, order status transitions and payment status updates. These have build/typecheck coverage, but still need callable integration tests and live acceptance tests.
+- The owner custom claim bootstrap procedure and verified owner account are still outstanding.
+- New orders now receive a random 256-bit private tracking token, delivered only in the confirmation link; legacy orders retain the old number/phone lookup path. Rate limiting and a customer recovery/OTP flow remain outstanding.
+- Open Graph preview image still carries the old brand text.
+- No production deploy or live smoke test has been performed.

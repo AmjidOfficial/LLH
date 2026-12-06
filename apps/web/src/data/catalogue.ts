@@ -1,5 +1,5 @@
 export const BRAND = {
-  name: 'Legacy Leathers',
+  name: 'Legacy Leather House',
   established: 1998,
   tagline: 'Timeless Leather for a Bolder Tomorrow',
   supporting: 'Confidence. Craftsmanship. Character.',
@@ -16,7 +16,7 @@ export const BRAND = {
   whatsapp: '923155573792',
   email: 'khalidjalil09@gmail.com',
   facebook: 'https://www.facebook.com/share/1EMJqqWFPs/',
-  address: 'Afghan Colony Street #02, Opposite Master Snooker Club, Peshawar, Pakistan',
+  address: 'Zaryab Colony, Peshawar, Pakistan',
   intro: 'Premium leather jackets & bags | Custom designs | Retail & wholesale | Peshawar, Pakistan'
 } as const;
 
@@ -30,7 +30,7 @@ export const DEFAULT_POLICY_SUMMARIES = {
   privacy:
     'We collect only the details needed to answer your enquiry, produce your piece and deliver your order. Try-on photographs are stored privately, are never published, and are deleted after the retention period unless you ask us to keep them. We do not use customer photographs to train models without separate, explicit consent. You may request deletion at any time.',
   terms:
-    'All designs, illustrations and photography on this site belong to Legacy Leathers. Pieces are made to order, with size, material and delivery agreed with the atelier before production. AI try-on previews are visual estimates, not measurements.'
+    'All designs, illustrations and photography on this site belong to Legacy Leather House. Pieces are made to order, with size, material and delivery agreed with the atelier before production. AI try-on previews are visual estimates, not measurements.'
 } as const;
 
 export type Gender = 'men' | 'women';

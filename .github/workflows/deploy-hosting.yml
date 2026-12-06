@@ -13,16 +13,69 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run build:web
-      - run: npx --yes firebase-tools@15 deploy --only hosting --project legacy-leathers --non-interactive
+      - name: Type-check API and web
+        run: npm run typecheck
+      - name: Run API integration tests
+        run: npm test
+      - name: Build production web bundle
+        run: npm run build:web
+
+  verify-functions:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install function dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Type-check Firebase Functions
+        run: npm run typecheck
+      - name: Build Firebase Functions
+        run: npm run build
+
+  verify-rules:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: security-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install emulator test dependencies
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund firebase-tools@15.37.0 @firebase/rules-unit-testing@4.0.1 firebase@11.10.0
+      - name: Test Firestore and Storage rules in emulators
+        run: npx firebase --config ../firebase.json emulators:exec --only firestore,storage --project demo-llh-rules "npm test"
+
+  deploy:
+    needs: [verify, verify-functions, verify-rules]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Deploy Hosting and Firestore rules
+        run: npx --yes firebase-tools@15 deploy --only hosting,firestore:rules --project legacy-leathers --non-interactive
         env:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}

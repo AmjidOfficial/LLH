@@ -24,7 +24,7 @@ import { DEFAULT_DESCRIPTION, DEFAULT_TITLE, JsonLd, usePageMeta } from '../comp
 
 const FAQ = [
   {
-    q: 'How do I order a leather jacket from Legacy Leathers?',
+    q: 'How do I order a leather jacket from Legacy Leather House?',
     a: 'Choose a catalogue style and send the atelier a message on WhatsApp or add the piece to your bag. Every order is confirmed personally, with sizing and the dispatch window agreed in writing before production begins.'
   },
   {
@@ -37,7 +37,7 @@ const FAQ = [
   },
   {
     q: 'Do you deliver outside Pakistan?',
-    a: 'Yes. Legacy Leathers delivers to the UAE, Saudi Arabia, Qatar and worldwide from the Peshawar atelier. International delivery is arranged and quoted per order.'
+    a: 'Yes. Legacy Leather House delivers to the UAE, Saudi Arabia, Qatar and worldwide from the Peshawar atelier. International delivery is arranged and quoted per order.'
   }
 ];
 
@@ -139,7 +139,7 @@ export function HomePage() {
       <section className="llh-hero">
         <div className="wrap llh-hero__inner">
           <div className="llh-hero__copy">
-            <span className="llh-kicker">Legacy Leathers · Since 1998</span>
+            <span className="llh-kicker">Legacy Leather House · Since 1998</span>
             <h1>
               Timeless Leather
               <span>for a Bolder Tomorrow</span>
@@ -206,7 +206,7 @@ export function HomePage() {
             <figure className="llh-hero__logo">
               <img
                 src="/brand/legacy-leathers-plate.jpg"
-                alt="Legacy Leathers — LL monogram on a leather plaque"
+                alt="Legacy Leather House — LL monogram on a leather plaque"
                 width={900}
                 height={654}
                 decoding="async"
@@ -342,7 +342,7 @@ export function HomePage() {
                 </button>
                 <a
                   className="llh-btn llh-btn--gold"
-                  href={waLink('Hello Legacy Leathers, I am looking for a style not shown in the catalogue.')}
+                  href={waLink('Hello Legacy Leather House, I am looking for a style not shown in the catalogue.')}
                   target="_blank"
                   rel="noreferrer noopener"
                 >
@@ -363,7 +363,7 @@ export function HomePage() {
               Since <em>1998.</em>
             </h2>
             <p className="llh-heritage__story">
-              For over 25 years, Legacy Leathers has been dedicated to craftsmanship, quality and
+              For over 25 years, Legacy Leather House has been dedicated to craftsmanship, quality and
               timeless design. Every jacket is created with attention to detail and made to become part
               of your story.
             </p>
@@ -371,7 +371,7 @@ export function HomePage() {
             <img
               className="llh-heritage__plaque"
               src="/brand/legacy-leathers-plate.jpg"
-              alt="Legacy Leathers monogram and wordmark embossed in antique gold on a stitched leather plaque"
+              alt="Legacy Leather House monogram and wordmark embossed in antique gold on a stitched leather plaque"
               width={900}
               height={654}
               loading="lazy"
@@ -441,7 +441,7 @@ export function HomePage() {
               </a>
               <a
                 className="llh-btn llh-btn--outline"
-                href={waLink('Hello Legacy Leathers, I would like to discuss a leather jacket.')}
+                href={waLink('Hello Legacy Leather House, I would like to discuss a leather jacket.')}
                 target="_blank"
                 rel="noreferrer noopener"
               >
@@ -454,7 +454,7 @@ export function HomePage() {
               </a>
               <a
                 className="llh-btn llh-btn--outline"
-                href={waLinkUae('Hello Legacy Leathers, I would like to discuss a leather jacket from the UAE.')}
+                href={waLinkUae('Hello Legacy Leather House, I would like to discuss a leather jacket from the UAE.')}
                 target="_blank"
                 rel="noreferrer noopener"
               >

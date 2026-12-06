@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 460" role="img" aria-labelledby="t d">
-<title id="t">Legacy Leathers, Since 1998</title><desc id="d">The Legacy Leathers LL monogram and wordmark on an embossed dark brown leather plaque in antique gold.</desc>
+<title id="t">Legacy Leather House, Since 1998</title><desc id="d">The Legacy Leather House LLH monogram and wordmark on an embossed dark brown leather plaque in antique gold.</desc>
 <defs>
  <linearGradient id="leather" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#68452d"/><stop offset=".42" stop-color="#3d2417"/><stop offset="1" stop-color="#1d100a"/></linearGradient>
  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f8e4b5"/><stop offset=".25" stop-color="#c99c54"/><stop offset=".52" stop-color="#f2d89c"/><stop offset=".76" stop-color="#9b6b36"/><stop offset="1" stop-color="#eed49a"/></linearGradient>
@@ -28,10 +28,10 @@
 <g fill="url(#gold)" filter="url(#emboss)">
  <path d="M70 49 l8 12 -8 12 -8 -12z"/><path d="M530 49 l8 12 -8 12 -8 -12z"/><path d="M70 374 l8 12 -8 12 -8 -12z"/><path d="M530 374 l8 12 -8 12 -8 -12z"/>
 </g>
-<text x="300" y="205" text-anchor="middle" font-family="Georgia,serif" font-size="151" font-weight="bold" letter-spacing="-15" fill="url(#gold)" stroke="#60391d" stroke-width="2" filter="url(#emboss)">LL</text>
+<text x="300" y="205" text-anchor="middle" font-family="Georgia,serif" font-size="118" font-weight="bold" letter-spacing="-10" fill="url(#gold)" stroke="#60391d" stroke-width="2" filter="url(#emboss)">LLH</text>
 <path d="M180 220 H420" stroke="url(#gold)" stroke-width="1.6" opacity=".7"/>
 <text x="300" y="281" text-anchor="middle" font-family="Georgia,serif" font-size="53" letter-spacing="2.4" fill="url(#gold)" filter="url(#emboss)">LEGACY</text>
-<text x="300" y="327" text-anchor="middle" font-family="Georgia,serif" font-size="37" letter-spacing="4.2" fill="url(#gold)" filter="url(#emboss)">LEATHERS</text>
+<text x="300" y="327" text-anchor="middle" font-family="Georgia,serif" font-size="37" letter-spacing="4.2" fill="url(#gold)" filter="url(#emboss)">LEATHER HOUSE</text>
 <path d="M172 351 H428" stroke="url(#gold)" stroke-width="1.5"/>
 <text x="300" y="383" text-anchor="middle" font-family="Georgia,serif" font-style="italic" font-size="26" letter-spacing="1" fill="#f1d7a3">Since 1998</text>
 </svg>

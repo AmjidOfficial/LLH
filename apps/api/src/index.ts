@@ -10,7 +10,7 @@ migrate();
 
 const app = createApp();
 const server = app.listen(env.PORT, () => {
-  console.log(`[api] Legacy Leathers API listening on http://127.0.0.1:${env.PORT}`);
+  console.log(`[api] Legacy Leather House API listening on http://127.0.0.1:${env.PORT}`);
   console.log(`[api] try-on provider: ${env.TRYON_PROVIDER}`);
 });
 

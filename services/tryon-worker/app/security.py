@@ -8,9 +8,9 @@ from .config import Settings
 
 
 def require_token(request: Request, settings: Settings) -> None:
-    """Compare the bearer token in constant time when one is configured."""
+    """Fail closed: inference is never exposed without a configured shared secret."""
     if not settings.token:
-        return
+        raise HTTPException(status_code=503, detail='Worker authentication is not configured.')
     header = request.headers.get('authorization', '')
     scheme, _, presented = header.partition(' ')
     if scheme.lower() != 'bearer' or not secrets.compare_digest(presented.strip(), settings.token):

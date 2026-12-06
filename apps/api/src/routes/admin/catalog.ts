@@ -68,7 +68,7 @@ const scopeConsistency = (value: { title?: string; subtitle?: string | null }, c
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: [field],
-        message: 'Legacy Leathers stocks adult jackets and leather accessories only — children’s pieces are not part of the catalogue.'
+        message: 'Legacy Leather House stocks adult jackets and leather accessories only — children’s pieces are not part of the catalogue.'
       });
     }
   }

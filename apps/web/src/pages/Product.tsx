@@ -35,7 +35,7 @@ export function ProductPage() {
   const product = payload?.product;
 
   usePageMeta({
-    title: product ? `${product.title} — Legacy Leathers` : 'Jacket details — Legacy Leathers',
+    title: product ? `${product.title} — Legacy Leather House` : 'Jacket details — Legacy Leather House',
     description: product ? product.description.slice(0, 158) : DEFAULT_DESCRIPTION,
     path: `/product/${slug ?? ''}`,
     image: product?.images[0] ? `${SITE_ORIGIN}${product.images[0].url}` : undefined,
@@ -188,7 +188,7 @@ export function ProductPage() {
     description: product.description,
     image: product.images.map((img) => (img.url.startsWith('http') ? img.url : `${SITE_ORIGIN}${img.url}`)),
     url: `${SITE_ORIGIN}/product/${product.slug}`,
-    brand: { '@type': 'Brand', name: 'Legacy Leathers' },
+    brand: { '@type': 'Brand', name: 'Legacy Leather House' },
     category: product.category?.name,
     material: product.material ?? undefined,
     color: product.colour ?? undefined

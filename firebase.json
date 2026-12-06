@@ -10,7 +10,11 @@
   "hosting": {
     "site": "legacy-leathers",
     "public": "apps/web/dist",
-    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
     "rewrites": [
       {
         "source": "**",
@@ -43,7 +47,7 @@
           },
           {
             "key": "Permissions-Policy",
-            "value": "camera=(), microphone=(), geolocation=(), payment=()"
+            "value": "camera=(self), microphone=(), geolocation=(), payment=()"
           },
           {
             "key": "Cross-Origin-Opener-Policy",
@@ -92,5 +96,10 @@
         ]
       }
     ]
+  },
+  "functions": {
+    "source": "functions",
+    "codebase": "default",
+    "runtime": "nodejs22"
   }
 }

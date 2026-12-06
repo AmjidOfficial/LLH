@@ -201,7 +201,7 @@ const ZONES = [
     rate: 0,
     freeOver: null as number | null,
     active: 1,
-    note: 'Collect your finished piece from the atelier in Afghan Colony.'
+    note: 'Collect your finished piece from the atelier in Zaryab Colony.'
   },
   {
     name: 'Pakistan — courier delivery',
@@ -259,12 +259,12 @@ function safeJson(raw: string | null): Record<string, unknown> | null {
 }
 
 function photoAlt(item: SeedProduct): string {
-  return `${item.title} — studio photograph from the Legacy Leathers catalogue, page ${item.cataloguePage}.`;
+  return `${item.title} — studio photograph from the Legacy Leather House catalogue, page ${item.cataloguePage}.`;
 }
 
 function photoDetails(item: SeedProduct): Record<string, unknown> {
   return {
-    catalogueSource: 'Legacy Leathers catalogue (eight-page edition, since 1998)',
+    catalogueSource: 'Legacy Leather House catalogue (eight-page edition, since 1998)',
     cataloguePage: item.cataloguePage,
     photograph: true,
     priceNote: 'Price on request — the catalogue does not publish a price for this style.',
