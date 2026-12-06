@@ -84,7 +84,11 @@ service cloud.firestore {
 
     match /bespoke_tracking/{trackId} {
       allow get: if true;
-      allow list, create: if false;
+      allow list: if false;
+      allow create: if request.resource.data.requestId is string
+        && request.resource.data.reference is string
+        && request.resource.data.phoneHash is string
+        && request.resource.data.status is string;
       allow update: if canOrders()
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['status', 'quotePkr', 'quoteNotes', 'atelierNote', 'updatedAt']);
