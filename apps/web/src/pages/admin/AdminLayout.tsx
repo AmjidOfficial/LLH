@@ -122,7 +122,7 @@ export function AdminLayout() {
           <img src={storefront?.brand.monogramUrl ?? '/brand/llh-monogram.svg'} alt="" />
           <span>
             <strong>Atelier console</strong>
-            <small>{storefront?.brand.name ?? 'Legacy Leathers'}</small>
+            <small>{storefront?.brand.name ?? 'Legacy Leather House'}</small>
           </span>
         </Link>
 
