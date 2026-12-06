@@ -46,11 +46,11 @@ test('public catalogue is readable but not writable by guests', async () => {
   await assertFails(setDoc(doc(guest, 'products', 'jacket-2'), { title: 'Injected item' }));
 });
 
-test('only the owner identity can change store settings without a staff claim', async () => {
-  const guest = env.unauthenticatedContext().firestore();
-  const owner = env.authenticatedContext('owner-1', { email: 'owner@legacyleatherhouse.pk' }).firestore();
-  await assertFails(setDoc(doc(guest, 'store_settings', 'main'), { whatsapp: '000' }));
-  await assertSucceeds(setDoc(doc(owner, 'store_settings', 'main'), { whatsapp: '+923155573792' }));
+test('owner email alone cannot grant access; verified super-admin claim can', async () => {
+  const emailOnly = env.authenticatedContext('owner-1', { email: 'owner@legacyleatherhouse.pk', email_verified: true }).firestore();
+  const superAdmin = env.authenticatedContext('owner-2', { email: 'owner@legacyleatherhouse.pk', email_verified: true, role: 'super_admin' }).firestore();
+  await assertFails(setDoc(doc(emailOnly, 'store_settings', 'main'), { whatsapp: '000' }));
+  await assertSucceeds(setDoc(doc(superAdmin, 'store_settings', 'main'), { whatsapp: '+923155573792' }));
 });
 
 test('customers cannot read another customer order or escalate their role', async () => {
@@ -80,13 +80,11 @@ test('customers cannot read another customer order or escalate their role', asyn
   }));
 });
 
-test('guest order creation is constrained and order lists remain private', async () => {
+test('orders can only be created by the trusted server and remain private', async () => {
   const guest = env.unauthenticatedContext().firestore();
-  await assertSucceeds(setDoc(doc(guest, 'orders', 'guest-order'), {
-    status: 'placed',
-    payment: { status: 'pending' },
-    totals: { totalPkr: 1200 },
-    items: [{ productId: 'jacket-1' }]
+  await assertFails(setDoc(doc(guest, 'orders', 'guest-order'), {
+    status: 'placed', payment: { status: 'pending' },
+    totals: { totalPkr: 1200 }, items: [{ productId: 'jacket-1' }]
   }));
   await assertFails(getDocs(collection(guest, 'orders')));
 });
@@ -112,4 +110,36 @@ test('catalogue images are public, but bespoke uploads stay private to their own
   await assertSucceeds(getBytes(ref(customer, 'bespoke_uploads/customer-1/design.jpg')));
   await assertFails(getBytes(ref(other, 'bespoke_uploads/customer-1/design.jpg')));
   await assertFails(uploadBytes(ref(guest, 'bespoke_uploads/guest/design.jpg'), bytes, { contentType: 'image/jpeg' }));
+});
+
+
+test('admins cannot promote users or change their own role through profile writes', async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'users', 'admin-1'), { email: 'admin@example.test', role: 'admin', status: 'active' });
+  });
+  const admin = env.authenticatedContext('admin-1', { role: 'admin', email: 'admin@example.test' }).firestore();
+  await assertFails(setDoc(doc(admin, 'users', 'admin-1'), { email: 'admin@example.test', role: 'super_admin', status: 'active' }));
+});
+
+test('inventory roles cannot directly change stock or variants', async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'products', 'stock-item'), {
+      title: 'Leather jacket', status: 'active',
+      stock: { quantity: 4, status: 'in_stock', isPublic: true }, variants: []
+    });
+  });
+  const inventory = env.authenticatedContext('inventory-1', { role: 'inventory_manager' }).firestore();
+  await assertFails(setDoc(doc(inventory, 'products', 'stock-item'), {
+    title: 'Leather jacket', status: 'active',
+    stock: { quantity: 999, status: 'in_stock', isPublic: true }, variants: []
+  }));
+});
+
+test('clients cannot write audit, POS, inventory, purchase or expense ledgers', async () => {
+  const admin = env.authenticatedContext('admin-2', { role: 'admin' }).firestore();
+  await assertFails(setDoc(doc(admin, 'audit_logs', 'fake'), { actorUid: 'admin-2' }));
+  await assertFails(setDoc(doc(admin, 'pos_sales', 'fake'), { cashierUid: 'admin-2' }));
+  await assertFails(setDoc(doc(admin, 'inventory_movements', 'fake'), { delta: 500 }));
+  await assertFails(setDoc(doc(admin, 'purchases', 'fake'), { amountPkr: 1, recordedByUid: 'admin-2' }));
+  await assertFails(setDoc(doc(admin, 'expenses', 'fake'), { amountPkr: 1, recordedByUid: 'admin-2' }));
 });
