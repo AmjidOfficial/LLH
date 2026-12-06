@@ -88,8 +88,11 @@ export const staffCreate = onCall({ region: REGION, maxInstances: 5, enforceAppC
       details: { email, role: input.role }, actorUid: actor.uid,
       actorEmail: actor.email, createdAt: now
     });
-    const passwordSetupLink = await auth.generateEmailVerificationLink(email);
-    return { user: { uid: user.uid, email, fullName: input.fullName, role: input.role, status: "active" }, passwordSetupLink };
+    const [passwordSetupLink, emailVerificationLink] = await Promise.all([
+      auth.generatePasswordResetLink(email),
+      auth.generateEmailVerificationLink(email)
+    ]);
+    return { user: { uid: user.uid, email, fullName: input.fullName, role: input.role, status: "active" }, passwordSetupLink, emailVerificationLink };
   } catch (error) {
     await auth.deleteUser(user.uid).catch(() => undefined);
     logger.error("Staff provisioning failed; created Auth user was rolled back.", { uid: user.uid, error });
