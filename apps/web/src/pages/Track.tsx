@@ -17,6 +17,14 @@ export function TrackPage() {
 
   useEffect(() => {
     setNumber(params.get('number') ?? '');
+    const token = params.get('token');
+    if (!token) return;
+    setError(null);
+    setLoading(true);
+    api<{ order: Order }>(`/api/orders/track?token=${encodeURIComponent(token)}`)
+      .then((data) => setOrder(data.order))
+      .catch((err) => setError(errorMessage(err)))
+      .finally(() => setLoading(false));
   }, [params]);
 
   async function submit(event: FormEvent) {
@@ -43,13 +51,13 @@ export function TrackPage() {
         <div className="wrap page-head__inner">
           <span className="eyebrow">Order tracking</span>
           <h1>Follow your piece</h1>
-          <p>Enter the order number from your confirmation and the phone number used at checkout.</p>
+          <p>Open the private tracking link from your order confirmation to view its latest status.</p>
         </div>
       </section>
 
       <section className="section section--tight">
         <div className="wrap" style={{ maxWidth: '920px' }}>
-          <form className="panel panel--pad stack" onSubmit={submit}>
+          {!params.get('token') && <form className="panel panel--pad stack" onSubmit={submit}>
             <div className="form-grid">
               <div className="field">
                 <label htmlFor="t-number">Order number</label>
@@ -66,7 +74,9 @@ export function TrackPage() {
                 {loading ? 'Checking…' : 'Track order'}
               </button>
             </div>
-          </form>
+          </form>}
+          {loading && <div className="notice notice--info" style={{ marginTop: '1rem' }}>Loading your private order details…</div>}
+          {error && params.get('token') && <div className="notice notice--error" style={{ marginTop: '1rem' }}>{error}</div>}
 
           {order && (
             <div className="panel panel--pad stack" style={{ marginTop: '1.6rem' }}>
