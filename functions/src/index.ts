@@ -10,7 +10,6 @@ initializeApp();
 const db = getFirestore();
 const auth = getAuth();
 const REGION = "asia-south1";
-const OWNER_EMAIL = "owner@legacyleatherhouse.pk";
 
 const staffRoles = [
   "admin",
@@ -39,25 +38,23 @@ async function requireSuperAdmin(request: CallableRequest<unknown>) {
     throw new HttpsError("unauthenticated", "Sign in with an administrator account.");
   }
 
-  const email = String(request.auth.token.email ?? "").toLowerCase();
+  // The signed Firebase custom claim is the only authority for privileged
+  // access. Email addresses and client-editable Firestore profile fields are
+  // never accepted as proof of ownership.
   const tokenRole = String(request.auth.token.role ?? "");
-  const userSnapshot = await db.collection("users").doc(request.auth.uid).get();
-  const profileRole = String(userSnapshot.get("role") ?? "");
-  const status = String(userSnapshot.get("status") ?? "active");
+  if (tokenRole !== "super_admin" || request.auth.token.email_verified !== true) {
+    throw new HttpsError("permission-denied", "A verified Super Admin account is required.");
+  }
 
-  if (status !== "active") {
+  const user = await auth.getUser(request.auth.uid);
+  if (user.disabled) {
     throw new HttpsError("permission-denied", "This account is disabled.");
   }
 
-  const allowed = email === OWNER_EMAIL || tokenRole === "super_admin" || profileRole === "super_admin";
-  if (!allowed) {
-    throw new HttpsError("permission-denied", "Only the owner or a Super Admin can manage staff.");
-  }
-
-  return { uid: request.auth.uid, email };
+  return { uid: request.auth.uid, email: String(request.auth.token.email ?? "") };
 }
 
-export const staffCreate = onCall({ region: REGION, maxInstances: 5 }, async (request) => {
+export const staffCreate = onCall({ region: REGION, maxInstances: 5, enforceAppCheck: true }, async (request) => {
   const actor = await requireSuperAdmin(request);
   const parsed = staffCreateSchema.safeParse(request.data);
   if (!parsed.success) {
@@ -68,47 +65,29 @@ export const staffCreate = onCall({ region: REGION, maxInstances: 5 }, async (re
   const email = input.email.toLowerCase();
 
   try {
-    const existing = await auth.getUserByEmail(email);
-    if (existing) {
-      throw new HttpsError("already-exists", "An account already exists for this email.");
-    }
+    await auth.getUserByEmail(email);
+    throw new HttpsError("already-exists", "An account already exists for this email.");
   } catch (error) {
     if (error instanceof HttpsError) throw error;
     if ((error as { code?: string }).code !== "auth/user-not-found") throw error;
   }
 
-  const user = await auth.createUser({
-    email,
-    displayName: input.fullName,
-    disabled: false
-  });
+  const user = await auth.createUser({ email, displayName: input.fullName, disabled: false });
 
   try {
     await auth.setCustomUserClaims(user.uid, { role: input.role });
     const now = FieldValue.serverTimestamp();
-
     await db.collection("users").doc(user.uid).set({
-      email,
-      fullName: input.fullName,
-      phone: input.phone || null,
-      role: input.role,
-      status: "active",
-      createdAt: now,
-      updatedAt: now,
+      email, fullName: input.fullName, phone: input.phone || null,
+      role: input.role, status: "active", createdAt: now, updatedAt: now,
       createdByUid: actor.uid
     });
-
     await db.collection("audit_logs").add({
-      action: "staff.created",
-      entity: "user",
-      entityId: user.uid,
-      details: { email, role: input.role },
-      actorUid: actor.uid,
-      actorEmail: actor.email,
-      createdAt: now
+      action: "staff.created", entity: "user", entityId: user.uid,
+      details: { email, role: input.role }, actorUid: actor.uid,
+      actorEmail: actor.email, createdAt: now
     });
-
-    const passwordSetupLink = await auth.generatePasswordResetLink(email);
+    const passwordSetupLink = await auth.generateEmailVerificationLink(email);
     return { user: { uid: user.uid, email, fullName: input.fullName, role: input.role, status: "active" }, passwordSetupLink };
   } catch (error) {
     await auth.deleteUser(user.uid).catch(() => undefined);
@@ -118,7 +97,7 @@ export const staffCreate = onCall({ region: REGION, maxInstances: 5 }, async (re
   }
 });
 
-export const staffUpdate = onCall({ region: REGION, maxInstances: 5 }, async (request) => {
+export const staffUpdate = onCall({ region: REGION, maxInstances: 5, enforceAppCheck: true }, async (request) => {
   const actor = await requireSuperAdmin(request);
   const parsed = staffUpdateSchema.safeParse(request.data);
   if (!parsed.success) {
@@ -131,26 +110,14 @@ export const staffUpdate = onCall({ region: REGION, maxInstances: 5 }, async (re
   }
 
   const target = await auth.getUser(input.uid);
-  const targetEmail = (target.email ?? "").toLowerCase();
-  if (targetEmail === OWNER_EMAIL) {
-    throw new HttpsError("permission-denied", "The owner account cannot be changed from staff management.");
+  if (target.customClaims?.role === "super_admin") {
+    throw new HttpsError("permission-denied", "Super Admin accounts cannot be changed by staff management.");
   }
 
   const targetProfile = db.collection("users").doc(input.uid);
   const snapshot = await targetProfile.get();
-  const currentRole = String(snapshot.get("role") ?? target.customClaims?.role ?? "customer");
-  const currentStatus = String(snapshot.get("status") ?? "active");
-
-  if (currentRole === "super_admin" && (input.role !== undefined || input.status === "disabled")) {
-    const activeAdmins = await db.collection("users")
-      .where("role", "==", "super_admin")
-      .where("status", "==", "active")
-      .get();
-    if (activeAdmins.size <= 1) {
-      throw new HttpsError("failed-precondition", "The last active Super Admin cannot be demoted or disabled.");
-    }
-  }
-
+  const currentRole = String(target.customClaims?.role ?? snapshot.get("role") ?? "customer");
+  const currentStatus = target.disabled ? "disabled" : "active";
   const nextRole = input.role ?? currentRole;
   const nextStatus = input.status ?? currentStatus;
   if (!staffRoles.includes(nextRole as StaffRole)) {
@@ -160,25 +127,18 @@ export const staffUpdate = onCall({ region: REGION, maxInstances: 5 }, async (re
   await auth.setCustomUserClaims(input.uid, { ...(target.customClaims ?? {}), role: nextRole });
   await auth.updateUser(input.uid, { disabled: nextStatus !== "active" });
   await targetProfile.set({
-    role: nextRole,
-    status: nextStatus,
-    updatedAt: FieldValue.serverTimestamp(),
-    updatedByUid: actor.uid
+    role: nextRole, status: nextStatus,
+    updatedAt: FieldValue.serverTimestamp(), updatedByUid: actor.uid
   }, { merge: true });
 
   await db.collection("audit_logs").add({
-    action: "staff.updated",
-    entity: "user",
-    entityId: input.uid,
+    action: "staff.updated", entity: "user", entityId: input.uid,
     details: { previousRole: currentRole, role: nextRole, previousStatus: currentStatus, status: nextStatus },
-    actorUid: actor.uid,
-    actorEmail: actor.email,
-    createdAt: FieldValue.serverTimestamp()
+    actorUid: actor.uid, actorEmail: actor.email, createdAt: FieldValue.serverTimestamp()
   });
-
   return { ok: true, uid: input.uid, role: nextRole, status: nextStatus };
 });
 
-export const backendHealth = onCall({ region: REGION, maxInstances: 2 }, async () => {
+export const backendHealth = onCall({ region: REGION, maxInstances: 2, enforceAppCheck: true }, async () => {
   return { ok: true, service: "llh-functions", region: REGION, timestamp: new Date().toISOString() };
 });
