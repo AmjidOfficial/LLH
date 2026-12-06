@@ -21,6 +21,7 @@ if ((user.email ?? "").toLowerCase() !== expectedEmail || user.emailVerified !==
 
 const claims = { ...(user.customClaims ?? {}), role: "super_admin" };
 await auth.setCustomUserClaims(uid, claims);
+await auth.revokeRefreshTokens(uid);
 await db.collection("users").doc(uid).set({
   email: expectedEmail,
   fullName: user.displayName ?? "Legacy Leather House Owner",
