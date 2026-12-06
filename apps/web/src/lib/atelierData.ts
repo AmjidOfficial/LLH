@@ -1703,7 +1703,10 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
     if (!base) throw new ApiError(404, 'not_found', 'That piece could not be found.', null);
     const body = (options.body ?? {}) as Record<string, unknown>;
     const product = productWrite(id, body, base);
-    const { stock: _stock, variants: _variants, ...catalogueFields } = product;
+    const catalogueFields: Record<string, unknown> = { ...product };
+    delete catalogueFields.stock;
+    delete catalogueFields.variants;
+    delete catalogueFields.origin;
     await updateDoc(doc(db, 'products', id), { ...catalogueFields, _ts: serverTimestamp() });
     await audit('product.updated', 'product', id, { fields: Object.keys(body), title: product.title });
     return { product: { ...product, stock: base.stock, variants: base.variants } };
