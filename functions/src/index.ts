@@ -392,6 +392,10 @@ export const createFinanceEntry = onCall({ region: REGION, maxInstances: 5 }, as
   const parsed = financeEntrySchema.safeParse(request.data);
   if (!parsed.success) throw new HttpsError("invalid-argument", "Check the finance entry details.");
   const input = parsed.data;
+  const categories = input.kind === "purchase" ? ["leather", "hardware", "lining", "packaging", "other"] : ["rent", "utilities", "salaries", "marketing", "shipping", "repairs", "other"];
+  if (!categories.includes(input.category)) throw new HttpsError("invalid-argument", "Choose a valid finance category.");
+  const paidDate = new Date(`${input.paidAt}T00:00:00.000Z`);
+  if (Number.isNaN(paidDate.getTime()) || paidDate.toISOString().slice(0, 10) !== input.paidAt) throw new HttpsError("invalid-argument", "Enter a real payment date.");
   const ref = db.collection(input.kind === "purchase" ? "purchases" : "expenses").doc();
   const auditRef = db.collection("audit_logs").doc();
   const entry = {
