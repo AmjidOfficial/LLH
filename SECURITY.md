@@ -18,5 +18,6 @@ comprehensive staff/public rules are in `firestore.rules` and `storage.rules` an
 deploy. Auth (Email/Password) is enabled, but the staff accounts were deleted with the previous project
 and must be recreated. Console access is gated on signed token claims and the owner email.
 
-Known open items: Blaze/billing not active (Functions, App Check), no MFA yet, and the corrected bundle
-awaits deployment. See `PROJECT_STATUS.md` for the current status.
+Verification update (2026-12-06): Firestore and Storage rules passed automated Emulator Suite tests in GitHub Actions. The Hosting Permissions-Policy allows camera access only on the same origin for user-initiated capture; microphone, geolocation and payment remain blocked. The rules are not yet confirmed deployed to production.
+
+Known open items: Blaze/billing not active (Functions, App Check), no MFA yet, owner account recreation and Firebase CLI re-authorization remain, and the corrected bundle awaits deployment. See `PROJECT_STATUS.md` for the current status.
