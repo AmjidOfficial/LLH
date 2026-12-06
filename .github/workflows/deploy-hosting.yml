@@ -29,8 +29,25 @@ jobs:
       - name: Build production web bundle
         run: npm run build:web
 
+  verify-functions:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install function dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Type-check Firebase Functions
+        run: npm run typecheck
+      - name: Build Firebase Functions
+        run: npm run build
+
   deploy:
-    needs: verify
+    needs: [verify, verify-functions]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
