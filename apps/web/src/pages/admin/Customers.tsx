@@ -75,7 +75,7 @@ export function AdminCustomers() {
             <td className="tiny">{row.email}</td>
             <td className="tiny">
               {row.phone ? (
-                <a className="admin-link" href={whatsappLink(row.phone, 'Assalam-o-Alaikum from Legacy Leathers.')} target="_blank" rel="noreferrer noopener">
+                <a className="admin-link" href={whatsappLink(row.phone, 'Assalam-o-Alaikum from Legacy Leather House.')} target="_blank" rel="noreferrer noopener">
                   {row.phone}
                 </a>
               ) : (
