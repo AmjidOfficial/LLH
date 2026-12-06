@@ -28,7 +28,7 @@
 <g fill="url(#gold)" filter="url(#emboss)">
  <path d="M70 49 l8 12 -8 12 -8 -12z"/><path d="M530 49 l8 12 -8 12 -8 -12z"/><path d="M70 374 l8 12 -8 12 -8 -12z"/><path d="M530 374 l8 12 -8 12 -8 -12z"/>
 </g>
-<text x="300" y="205" text-anchor="middle" font-family="Georgia,serif" font-size="151" font-weight="bold" letter-spacing="-15" fill="url(#gold)" stroke="#60391d" stroke-width="2" filter="url(#emboss)">LL</text>
+<text x="300" y="205" text-anchor="middle" font-family="Georgia,serif" font-size="118" font-weight="bold" letter-spacing="-10" fill="url(#gold)" stroke="#60391d" stroke-width="2" filter="url(#emboss)">LLH</text>
 <path d="M180 220 H420" stroke="url(#gold)" stroke-width="1.6" opacity=".7"/>
 <text x="300" y="281" text-anchor="middle" font-family="Georgia,serif" font-size="53" letter-spacing="2.4" fill="url(#gold)" filter="url(#emboss)">LEGACY</text>
 <text x="300" y="327" text-anchor="middle" font-family="Georgia,serif" font-size="37" letter-spacing="4.2" fill="url(#gold)" filter="url(#emboss)">LEATHER HOUSE</text>
