@@ -1454,7 +1454,7 @@ async function saveVariants(id: string, body: Record<string, unknown>) {
   if (!snapshot.exists()) throw new ApiError(404, 'not_found', 'That piece could not be found.', null);
   const product = productFromDoc(snapshot.id, snapshot.data());
   const variants: AdminVariant[] = rows.map((row, index) => ({
-    id: (product.variants ?? [])[index]?.id ?? `variant-${randomToken(4).toLowerCase()}`,
+    id: str((product.variants ?? [])[index]?.id, 'variant-' + randomToken(4).toLowerCase()),
     sku: strOrNull(row.sku) ?? (product.variants ?? [])[index]?.sku ?? null,
     size: strOrNull(row.size),
     colour: strOrNull(row.colour),
@@ -1462,15 +1462,11 @@ async function saveVariants(id: string, body: Record<string, unknown>) {
     stockQuantity: Math.max(0, num(row.stockQuantity)),
     stockStatus: stockStatus(row.stockStatus)
   }));
-  const quantity = variants.length > 0 ? variants.reduce((sum, row) => sum + row.stockQuantity, 0) : product.stock.quantity;
-  const status: StockStatus = quantity <= 0 ? 'out_of_stock' : quantity <= 5 ? 'low_stock' : 'in_stock';
-  await updateDoc(doc(db, 'products', id), {
-    variants,
-    stock: { ...product.stock, quantity, status: product.stock.isPublic ? status : 'availability_to_confirm', label: product.stock.isPublic ? stockLabel(status) : 'Made to order' },
-    updatedAt: nowIso()
-  });
-  await audit('product.variants_updated', 'product', id, { rows: variants.length });
-  return { product: productFromDoc(id, { ...snapshot.data(), variants }) };
+  const callable = httpsCallable<{ productId: string; variants: AdminVariant[] }, { ok: boolean }>(firebaseFunctions, 'saveProductVariants');
+  try { await callable({ productId: id, variants }); }
+  catch (error) { throw toApiError(error, '/api/admin/product-variants'); }
+  const refreshed = await getDoc(doc(db, 'products', id));
+  return { product: productFromDoc(id, refreshed.data() ?? {}) };
 }
 
 async function uploadImage(id: string, body: FormData, folder: 'product_images' | 'post_images') {
