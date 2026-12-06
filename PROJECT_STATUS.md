@@ -5,7 +5,7 @@ Maintainer rule: update this file at the end of every work session and every pha
 
 ## Latest engineering verification — 2026-12-06
 
-The original 2026-12-06 CI evidence below refers to commit `19d4e4de3b828ba0f5aa54ee4df2da9c920b54de`. The newer security remediation is recorded below; verify the latest Actions run before merging.
+The original 2026-12-06 CI evidence below refers to commit `19d4e4de3b828ba0f5aa54ee4df2da9c920b54de`. The latest release-branch code commit `97a6a179f13ebbd25c48fedbc4a90ad5dbdea210` passed GitHub Actions run #188 with all four jobs green.
 
 - GitHub Actions push CI run #88 passed all four jobs: app/API typecheck, production build and tests; Firebase Functions typecheck/build; Firestore/Storage Emulator Suite rules tests; and Try-On worker tests.
 - CI now checks the web/API typecheck, production build and API tests; Firebase Functions typecheck/build; and Try-On worker tests.
