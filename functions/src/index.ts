@@ -650,8 +650,8 @@ export const updateOrderStatus = onCall({ region: REGION, maxInstances: 10 }, as
       for (const item of order.items as Record<string, unknown>[]) {
         const parts = String(item.id ?? "").split(":");
         const productId = parts[0];
-        const reservedIds = new Set(Array.isArray(order.stockDeductedProductIds) ? order.stockDeductedProductIds.map(String) : []);
-        if (!reservedIds.has(productId)) continue;
+        const reservedIds = Array.isArray(order.stockDeductedProductIds) ? new Set(order.stockDeductedProductIds.map(String)) : null;
+        if (reservedIds && !reservedIds.has(productId)) continue;
         const variantId = parts[1] && parts[1] !== "default" ? parts[1] : "";
         const group = productGroups.get(productId) ?? { quantity: 0, variants: new Map<string, number>() };
         group.quantity += Number(item.quantity ?? 0);
