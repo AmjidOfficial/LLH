@@ -197,6 +197,7 @@ export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppChe
       const price = (data.price ?? {}) as Record<string, unknown>;
       const stock = (data.stock ?? {}) as Record<string, unknown>;
       const variants = Array.isArray(data.variants) ? data.variants as Record<string, unknown>[] : [];
+      const pendingUpdate = updates.find((entry) => entry.ref.id === line.productId);
       const title = String(data.title ?? "Leather piece");
       if (data.status === "archived" || price.status !== "fixed" || typeof price.amountPkr !== "number" || !Number.isFinite(price.amountPkr) || price.amountPkr < 0) {
         problems.push({ productId: line.productId, title, reason: "This piece is not available for online purchase." });
@@ -205,26 +206,30 @@ export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppChe
       let unitPrice = price.amountPkr;
       let nextVariants = variants;
       if (line.variantId) {
-        const variantIndex = variants.findIndex((v) => v.id === line.variantId);
+        const workingVariants = pendingUpdate?.variants ?? variants;
+        const variantIndex = workingVariants.findIndex((v) => v.id === line.variantId);
         if (variantIndex < 0) {
           problems.push({ productId: line.productId, title, reason: "That size is no longer offered." });
           return;
         }
-        const variant = variants[variantIndex];
+        const variant = workingVariants[variantIndex];
         const qty = Number(variant.stockQuantity ?? 0);
         if (["sold", "out_of_stock"].includes(String(variant.stockStatus)) || qty < line.quantity) {
           problems.push({ productId: line.productId, title, reason: "Not enough stock for that size." });
           return;
         }
         if (typeof variant.pricePkr === "number") unitPrice = variant.pricePkr;
-        nextVariants = variants.map((v, i) => i === variantIndex ? { ...v, stockQuantity: qty - line.quantity, stockStatus: qty - line.quantity === 0 ? "out_of_stock" : "in_stock" } : v);
+        nextVariants = workingVariants.map((v, i) => i === variantIndex ? { ...v, stockQuantity: qty - line.quantity, stockStatus: qty - line.quantity === 0 ? "out_of_stock" : "in_stock" } : v);
       } else if (stock.isPublic === true) {
-        const qty = Number(stock.quantity ?? 0);
+        const currentStock = pendingUpdate?.stock ?? stock;
+        const qty = Number(currentStock.quantity ?? 0);
         if (["sold", "out_of_stock"].includes(String(stock.status)) || qty < line.quantity) {
           problems.push({ productId: line.productId, title, reason: "Not enough stock available." });
           return;
         }
-        updates.push({ ref: productRefs[index], stock: { ...stock, quantity: qty - line.quantity, status: qty - line.quantity === 0 ? "out_of_stock" : qty - line.quantity <= 2 ? "low_stock" : "in_stock" }, delta: -line.quantity });
+        const nextStock = { ...currentStock, quantity: qty - line.quantity, status: qty - line.quantity === 0 ? "out_of_stock" : qty - line.quantity <= 2 ? "low_stock" : "in_stock" };
+        if (pendingUpdate) { pendingUpdate.stock = nextStock; pendingUpdate.delta -= line.quantity; }
+        else updates.push({ ref: productRefs[index], stock: nextStock, delta: -line.quantity });
       }
       subtotal += unitPrice * line.quantity;
       orderItems.push({
@@ -236,7 +241,10 @@ export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppChe
         lineTotalPkr: unitPrice * line.quantity,
         options: { size: line.variantId ? String(variants.find((v) => v.id === line.variantId)?.size ?? "") : null, colour: String(data.colour ?? "") || null }
       });
-      if (line.variantId) updates.push({ ref: productRefs[index], stock, variants: nextVariants, delta: -line.quantity });
+      if (line.variantId) {
+        if (pendingUpdate) { pendingUpdate.variants = nextVariants; pendingUpdate.delta -= line.quantity; }
+        else updates.push({ ref: productRefs[index], stock, variants: nextVariants, delta: -line.quantity });
+      }
     });
 
     if (problems.length) throw new HttpsError("failed-precondition", "Some items changed while you were checking out.", { items: problems });
