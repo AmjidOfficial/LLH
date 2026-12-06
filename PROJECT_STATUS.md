@@ -230,6 +230,6 @@ Important limitations still open:
 - App Check is not yet configured in the web client or enforced on callables.
 - POS, purchases, expenses and inventory management client writes are intentionally blocked until trusted server operations are implemented. These admin workflows need their callable replacements before production launch.
 - The owner custom claim bootstrap procedure and verified owner account are still outstanding.
-- Tracking still uses the existing order-number/phone-derived lookup key and needs a stronger private verification flow.
+- New orders now receive a random 256-bit private tracking token, delivered only in the confirmation link; legacy orders retain the old number/phone lookup path. Rate limiting and a customer recovery/OTP flow remain outstanding.
 - Open Graph preview image still carries the old brand text.
 - No production deploy or live smoke test has been performed.
