@@ -554,7 +554,7 @@ async function checkout(body: CheckoutInput, idempotency: string | null): Promis
       { order: Order; trackingToken: string }
     >(firebaseFunctions, 'checkout');
     const result = await callable({ ...body, consent: true, idempotencyKey: idempotency });
-    return { order: result.data.order };
+    return { order: { ...result.data.order, trackingToken: result.data.trackingToken } };
   } catch (error) {
     const code = typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code)
@@ -1881,29 +1881,21 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
 
   // ---- Order tracking ----------------------------------------------------
   if (path === '/api/orders/track' && method === 'GET') {
+    const token = url.searchParams.get('token') ?? '';
+    if (token) {
+      if (!/^[a-f0-9]{64}$/.test(token)) throw new ApiError(400, 'invalid_tracking_token', 'The tracking link is not valid.', null);
+      const snapshot = await getDoc(doc(db, 'order_tracking', token));
+      if (!snapshot.exists()) throw new ApiError(404, 'not_found', 'This private tracking link is invalid or expired.', null);
+      const data = snapshot.data();
+      return { order: orderFrom(str(data.orderId), data) };
+    }
     const number = url.searchParams.get('number') ?? '';
     const phone = url.searchParams.get('phone') ?? '';
-    if (!number.trim() || !phone.trim()) throw new ApiError(400, 'missing_lookup', 'Enter the order number and phone.', null);
+    if (!number.trim() || !phone.trim()) throw new ApiError(400, 'missing_lookup', 'Use the private tracking link from your order confirmation.', null);
     const key = await trackKey(number, phone);
     const snapshot = await getDoc(doc(db, 'order_tracking', key));
     if (!snapshot.exists()) throw new ApiError(404, 'not_found', 'No order matches that number and phone.', null);
-    const data = snapshot.data();
-    return {
-      order: {
-        id: str(data.orderId),
-        orderNumber: str(data.orderNumber),
-        customer: data.customer,
-        address: data.address,
-        totals: data.totals,
-        payment: data.payment,
-        status: str(data.status),
-        note: strOrNull(data.note),
-        createdAt: iso(data.createdAt),
-        updatedAt: iso(data.updatedAt),
-        items: data.items ?? [],
-        timeline: data.timeline ?? []
-      } as Order
-    };
+    return { order: orderFrom(str(snapshot.data().orderId), snapshot.data()) };
   }
 
   // ---- Bespoke -----------------------------------------------------------
