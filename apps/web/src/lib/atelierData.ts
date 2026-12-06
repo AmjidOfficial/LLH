@@ -546,150 +546,28 @@ function assertEnum(value: string, allowed: string[], label: string): string {
 // ---------------------------------------------------------------------------
 
 async function checkout(body: CheckoutInput, idempotency: string | null): Promise<{ order: Order }> {
-  if (idempotency) {
-    const session = await getDoc(doc(db, 'checkout_sessions', idempotency));
-    if (session.exists()) {
-      const stored = session.data().order as Order | undefined;
-      if (stored) return { order: stored };
-    }
+  if (!idempotency || !/^[A-Za-z0-9_-]{8,80}$/.test(idempotency)) {
+    throw new ApiError(400, 'invalid_idempotency_key', 'Reload checkout and try again.', null);
   }
-  const name = body.customer?.name?.trim();
-  const phone = body.customer?.phone?.trim();
-  if (!name || !phone) throw new ApiError(400, 'invalid_customer', 'Enter your name and phone number.', null);
-  if (!Array.isArray(body.items) || body.items.length === 0) {
-    throw new ApiError(400, 'empty_cart', 'Your bag is empty.', null);
+  try {
+    const callable = httpsCallable<
+      CheckoutInput & { consent: true; idempotencyKey: string },
+      { order: Order; trackingToken: string }
+    >(firebaseFunctions, 'checkout');
+    const result = await callable({ ...body, consent: true, idempotencyKey: idempotency });
+    return { order: result.data.order };
+  } catch (error) {
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+    if (code.includes('failed-precondition')) {
+      const details = typeof error === 'object' && error !== null && 'details' in error
+        ? (error as { details?: unknown }).details
+        : null;
+      throw new ApiError(409, 'stock_conflict', 'Some pieces changed while you were checking out.', details);
+    }
+    throw toApiError(error, '/api/checkout');
   }
-  if (body.items.length > 20) throw new ApiError(400, 'too_many_items', 'Please split this into smaller orders.', null);
-
-  const problems: { productId: string; title: string; reason: string }[] = [];
-  const items: OrderItem[] = [];
-  const productIds: string[] = [];
-  let subtotal = 0;
-
-  for (const line of body.items) {
-    const quantity = Math.max(1, Math.min(10, Math.floor(line.quantity)));
-    const snapshot = await getDoc(doc(db, 'products', line.productId));
-    if (!snapshot.exists()) {
-      problems.push({ productId: line.productId, title: line.productId, reason: 'This piece is no longer in the catalogue.' });
-      continue;
-    }
-    const product = productFromDoc(snapshot.id, snapshot.data());
-    if (product.status !== 'active') {
-      problems.push({ productId: product.id, title: product.title, reason: 'This piece has been withdrawn from sale.' });
-      continue;
-    }
-    if (product.price.status !== 'fixed' || product.price.amountPkr === null) {
-      problems.push({ productId: product.id, title: product.title, reason: 'This piece is quoted by the atelier, not sold online.' });
-      continue;
-    }
-    if (product.stock.isPublic && (product.stock.status === 'out_of_stock' || product.stock.status === 'sold')) {
-      problems.push({ productId: product.id, title: product.title, reason: 'This piece is out of stock.' });
-      continue;
-    }
-    let variant: AdminVariant | null = null;
-    if (line.variantId) {
-      variant = (product.variants ?? []).find((row) => row.id === line.variantId) ?? null;
-      if (!variant) {
-        problems.push({ productId: product.id, title: product.title, reason: 'That size is no longer offered.' });
-        continue;
-      }
-      if (variant.stockStatus === 'out_of_stock' || variant.stockStatus === 'sold') {
-        problems.push({ productId: product.id, title: product.title, reason: 'That size is out of stock.' });
-        continue;
-      }
-      if (variant.stockQuantity < quantity) {
-        problems.push({ productId: product.id, title: product.title, reason: 'Not enough stock for that size.' });
-        continue;
-      }
-    } else if (product.stock.isPublic && product.stock.quantity < quantity) {
-      problems.push({ productId: product.id, title: product.title, reason: 'Not enough stock for that quantity.' });
-      continue;
-    }
-    const unit = product.price.amountPkr;
-    const lineTotal = unit * quantity;
-    subtotal += lineTotal;
-    productIds.push(product.id);
-    items.push({
-      id: `${product.id}:${variant?.id ?? 'default'}`,
-      name: product.title,
-      sku: variant?.sku ?? product.sku,
-      quantity,
-      unitPricePkr: unit,
-      lineTotalPkr: lineTotal,
-      options: { size: variant?.size ?? null, colour: variant?.colour ?? product.colour }
-    });
-  }
-
-  if (problems.length > 0) {
-    throw new ApiError(409, 'stock_conflict', 'Some pieces changed while you were checking out.', { items: problems });
-  }
-
-  const zone = STATIC_ZONES.find((entry) => entry.id === body.zoneId) ?? STATIC_ZONES[0];
-  const shipping = zone ? (zone.free_over_pkr !== null && subtotal >= zone.free_over_pkr ? 0 : zone.rate_pkr) : 0;
-  const total = subtotal + shipping;
-  const orderNumber = `LLH-${Date.now().toString(36).toUpperCase()}-${randomToken(4)}`;
-  const createdAt = nowIso();
-  const fbUser = firebaseAuth.currentUser;
-  const trackId = await trackKey(orderNumber, phone);
-  const orderId = `order_${Date.now().toString(36)}_${randomToken(5).toLowerCase()}`;
-
-  const order: Order = {
-    id: orderId,
-    orderNumber,
-    customer: { name, phone, email: body.customer.email?.trim() || null },
-    address: Object.fromEntries(Object.entries(body.address ?? {}).filter(([, value]) => value)) as Record<string, string>,
-    totals: { subtotalPkr: subtotal, shippingPkr: shipping, discountPkr: 0, totalPkr: total },
-    payment: { method: body.paymentMethod === 'bank_transfer' ? 'bank_transfer' : 'cod', status: 'pending' },
-    status: 'placed',
-    note: body.note?.trim() || null,
-    createdAt,
-    updatedAt: createdAt,
-    items,
-    timeline: [{ status: 'placed', note: null, at: createdAt }]
-  };
-
-  await setDoc(doc(db, 'orders', orderId), {
-    ...order,
-    customerUid: fbUser?.uid ?? null,
-    productIds,
-    trackingId: trackId,
-    createdAt,
-    updatedAt: createdAt,
-    _ts: serverTimestamp()
-  });
-
-  await setDoc(doc(db, 'order_tracking', trackId), {
-    orderId,
-    orderNumber,
-    phoneHash: trackId,
-    status: order.status,
-    paymentStatus: order.payment.status,
-    customer: order.customer,
-    address: order.address,
-    totals: order.totals,
-    payment: order.payment,
-    note: order.note,
-    items: order.items,
-    timeline: order.timeline,
-    createdAt,
-    updatedAt: createdAt,
-    _ts: serverTimestamp()
-  });
-
-  if (idempotency) {
-    try {
-      await setDoc(doc(db, 'checkout_sessions', idempotency), {
-        order,
-        orderNumber,
-        createdAt,
-        _ts: serverTimestamp()
-      });
-    } catch (error) {
-      console.warn('[atelier-data] checkout session not recorded:', error);
-    }
-  }
-
-  return { order };
 }
 
 // ---------------------------------------------------------------------------
