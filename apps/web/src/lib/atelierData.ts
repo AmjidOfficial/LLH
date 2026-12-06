@@ -862,9 +862,6 @@ async function overview(url: URL) {
 // Finance — purchases and expenses
 // ---------------------------------------------------------------------------
 
-const PURCHASE_CATEGORIES = ['leather', 'hardware', 'lining', 'packaging', 'other'] as const;
-const EXPENSE_CATEGORIES = ['rent', 'utilities', 'salaries', 'marketing', 'shipping', 'repairs', 'other'] as const;
-
 function monthOf(value: string): string {
   // Date-only ledger values are already local calendar dates; avoid a UTC shift.
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value.slice(0, 7);
