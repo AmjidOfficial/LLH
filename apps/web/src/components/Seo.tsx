@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 
 export const SITE_ORIGIN = 'https://legacy-leathers.web.app';
-export const DEFAULT_TITLE = 'Legacy Leathers — Timeless Leather for a Bolder Tomorrow';
+export const DEFAULT_TITLE = 'Legacy Leather House — Timeless Leather for a Bolder Tomorrow';
 export const DEFAULT_DESCRIPTION =
-  'Premium leather jackets and bags, custom designs, retail and wholesale — Legacy Leathers, Afghan Colony, Peshawar, Pakistan. Men’s and women’s collections made to order since 1998, delivered to UAE, Saudi Arabia, Qatar and worldwide.';
+  'Premium leather jackets and bags, custom designs, retail and wholesale — Legacy Leather House, Zaryab Colony, Peshawar, Pakistan. Men’s and women’s collections made to order since 1998, delivered to UAE, Saudi Arabia, Qatar and worldwide.';
 const DEFAULT_IMAGE = `${SITE_ORIGIN}/brand/og-legacy-leathers.jpg`;
 
 function upsertMeta(attribute: 'name' | 'property', key: string, content: string | null) {
