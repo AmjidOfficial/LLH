@@ -3,6 +3,26 @@
 Updated: 2026-12-04 (single project `legacy-leathers`; Auth enabled; corrected build ready; deployment pending owner authorization)
 Maintainer rule: update this file at the end of every work session and every phase gate.
 
+## Latest engineering verification — 2026-12-06
+
+The following is verified on GitHub branch `fix/llh-production-readiness` at commit `847570e31c344e8d1551071de2f893fccdd60599`:
+
+- Push CI run #24 and pull-request CI run #25 both passed.
+- CI now checks the web/API typecheck, production build and API tests; Firebase Functions typecheck/build; and Try-On worker tests.
+- Hosting Permissions-Policy now permits camera access only to the same origin (`camera=(self)`); microphone, geolocation and payment remain disabled.
+- Public metadata uses **Legacy Leather House** and **Zaryab Colony, Peshawar**.
+- The Try-On Studio remains disabled and unreachable. No production model, GPU worker or live inference endpoint is configured.
+
+Still not verified or completed:
+
+- No Firebase Hosting deployment was made. The project notes report the Firebase CLI session has expired and project re-authorization is required.
+- The owner account is not confirmed as recreated in the current Firebase project; the project notes say it must be created in Firebase Authentication.
+- Firestore/Storage Emulator security tests and live post-deploy smoke tests have not passed in this session.
+- Firebase Gen 2 Functions are type-checked and built by CI but are not deployed. The project notes state that Functions require Blaze, which is not enabled in the recorded cloud state.
+- No Try-On model or paid GPU service has been activated.
+
+The project state above is code/CI evidence only. It does not replace a fresh Firebase Console check or a live production smoke test. Keep the release PR in draft until the owner-side prerequisites and security tests are complete.
+
 ---
 
 ## Programme state
