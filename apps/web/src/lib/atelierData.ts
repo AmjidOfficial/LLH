@@ -31,7 +31,6 @@ import {
 } from 'firebase/storage';
 import {
   can,
-  OWNER_EMAIL,
   STAFF_ROLES,
   type AdminBespoke,
   type AdminProduct,
@@ -182,8 +181,7 @@ async function currentRole(): Promise<Role> {
   const user = firebaseAuth.currentUser;
   if (!user) return 'customer';
   const token = await claims();
-  const data = await readUserDoc(user.uid);
-  return userFrom(user, data, typeof token.role === 'string' ? token.role : undefined).role;
+  return roleOf(typeof token.role === 'string' ? token.role : undefined);
 }
 
 function toApiError(error: unknown, path: string): ApiError {
@@ -391,19 +389,9 @@ async function audit(action: string, entity: string, entityId: string | null, de
 
 function userFrom(fbUser: { uid: string; email: string | null; displayName: string | null; phoneNumber: string | null }, data: DocumentData | null, role?: string): User {
   const email = fbUser.email ?? '';
-  // Mirrors the owner-email fallback in firestore.rules so the console opens
-  // for the owner even before a role claim has been provisioned. An explicit
-  // claim or profile role still wins.
-  const fromClaim = roleOf(role);
-  const fromDoc = roleOf(data?.role);
-  const resolved: Role =
-    fromClaim !== 'customer'
-      ? fromClaim
-      : fromDoc !== 'customer'
-        ? fromDoc
-        : email.toLowerCase() === OWNER_EMAIL
-          ? 'super_admin'
-          : 'customer';
+  // Privileged roles come only from Firebase custom claims. A Firestore profile
+  // or matching email address is display data, never an authorization source.
+  const resolved = roleOf(role);
   return {
     id: fbUser.uid,
     email,
