@@ -46,7 +46,7 @@ describe('health and public storefront', () => {
 
   it('serves brand settings, collections, delivery zones and honest stats', async () => {
     const res = await request(app).get('/api/storefront').expect(200);
-    expect(res.body.brand.name).toBe('Legacy Leathers');
+    expect(res.body.brand.name).toBe('Legacy Leather House');
     expect(res.body.brand.tagline).toBe('Timeless Leather for a Bolder Tomorrow');
     expect(res.body.contact.whatsapp).toBe('923155573792');
     expect(res.body.categories).toHaveLength(6);
