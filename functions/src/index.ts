@@ -158,7 +158,8 @@ const checkoutSchema = z.object({
   zoneId: z.enum(["static-peshawar", "static-pakistan"]),
   paymentMethod: z.enum(["cod", "bank_transfer"]),
   note: z.string().trim().max(1000).optional(),
-  consent: z.literal(true)
+  consent: z.literal(true),
+  idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,80}$/)
 });
 
 export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppCheck: true }, async (request) => {
@@ -167,13 +168,10 @@ export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppChe
     throw new HttpsError("invalid-argument", "Check your contact, delivery and order details.");
   }
   const input = parsed.data;
-  const idempotencyKey = String(request.rawRequest.headers["idempotency-key"] ?? "");
-  if (!/^[a-zA-Z0-9-]{16,80}$/.test(idempotencyKey)) {
-    throw new HttpsError("invalid-argument", "A valid checkout session key is required.");
-  }
+  const idempotencyKey = input.idempotencyKey;
   const sessionRef = db.collection("checkout_sessions").doc(idempotencyKey);
   const orderRef = db.collection("orders").doc();
-  const trackingId = crypto.randomBytes(32).toString("hex");
+  const trackingId = crypto.createHash("sha256").update(`${orderNumber}|${input.customer.phone.replace(/\\D+/g, "")}`).digest("hex");
   const trackingRef = db.collection("order_tracking").doc(trackingId);
   const orderNumber = `LLH-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   const now = new Date().toISOString();
@@ -271,6 +269,8 @@ export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppChe
     // Public tracking contains no address, email, phone or payment details.
     tx.create(trackingRef, {
       orderId: orderRef.id, orderNumber, status: "placed",
+      phoneHash: trackingId, customer: order.customer, address: order.address, totals: order.totals,
+      payment: order.payment, note: order.note, items: order.items, timeline: order.timeline,
       totalPkr: total, createdAt: now
     });
     tx.create(sessionRef, { order, createdAt: now, _ts: FieldValue.serverTimestamp() });
