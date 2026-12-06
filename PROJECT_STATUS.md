@@ -17,9 +17,10 @@ Still not verified or completed:
 
 - No Firebase Hosting deployment was made. The project notes report the Firebase CLI session has expired and project re-authorization is required.
 - The owner account is not confirmed as recreated in the current Firebase project; the project notes say it must be created in Firebase Authentication.
-- Firestore/Storage Emulator security tests and live post-deploy smoke tests have not passed in this session.
-- Firebase Gen 2 Functions are type-checked and built by CI but are not deployed. The project notes state that Functions require Blaze, which is not enabled in the recorded cloud state.
+- Firestore and Storage rules passed the new Emulator Suite tests in GitHub Actions CI run #35. Live post-deploy smoke tests remain outstanding.
+- Firebase Gen 2 Functions are type-checked and built by CI but are not deployed. The project notes state that Functions and production Storage require Blaze, which is not enabled in the recorded cloud state.
 - No Try-On model or paid GPU service has been activated.
+- The deploy workflow is gated on app/API tests, Functions build, and Firestore/Storage Emulator tests. It deploys Hosting and Firestore rules only; it does not deploy Functions or enable billable services.
 
 The project state above is code/CI evidence only. It does not replace a fresh Firebase Console check or a live production smoke test. Keep the release PR in draft until the owner-side prerequisites and security tests are complete.
 
