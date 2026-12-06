@@ -181,7 +181,7 @@ export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppChe
 
   const result = await db.runTransaction(async (tx) => {
     const existing = await tx.get(sessionRef);
-    if (existing.exists) return existing.get("order");
+    if (existing.exists) return { order: existing.get("order"), trackingToken: existing.get("trackingToken") };
     const settingsSnapshot = await tx.get(db.collection("store_settings").doc("app"));
     const commerce = (settingsSnapshot.data()?.commerce ?? {}) as Record<string, unknown>;
     if (input.paymentMethod === "bank_transfer" && commerce.bankTransferEnabled !== true) {
@@ -292,8 +292,8 @@ export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppChe
       payment: order.payment, note: order.note, items: order.items, timeline: order.timeline,
       totalPkr: total, createdAt: now
     });
-    tx.create(sessionRef, { order, createdAt: now, _ts: FieldValue.serverTimestamp() });
-    return order;
+    tx.create(sessionRef, { order, trackingToken: trackingId, createdAt: now, _ts: FieldValue.serverTimestamp() });
+    return { order, trackingToken: trackingId };
   });
-  return { order: result, trackingToken: trackingId };
+  return result;
 });
