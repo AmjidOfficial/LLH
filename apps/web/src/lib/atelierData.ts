@@ -40,7 +40,6 @@ import {
   type Category,
   type InventoryMovement,
   type Order,
-  type OrderItem,
   type Post,
   type PublicProduct,
   type Review,
