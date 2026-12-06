@@ -297,3 +297,118 @@ export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppChe
   });
   return result;
 });
+
+
+function requireRole(request: CallableRequest<unknown>, roles: readonly string[]) {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in with an authorised staff account.");
+  const role = String(request.auth.token.role ?? "");
+  if (!roles.includes(role) || request.auth.token.email_verified !== true) {
+    throw new HttpsError("permission-denied", "Your verified staff role cannot perform this action.");
+  }
+  return { uid: request.auth.uid, email: String(request.auth.token.email ?? ""), role };
+}
+
+const inventoryAdjustSchema = z.object({
+  productId: z.string().trim().min(1).max(128),
+  delta: z.number().int().min(-10000).max(10000).refine((value) => value !== 0),
+  variantId: z.string().trim().min(1).max(128).optional(),
+  reason: z.enum(["purchase", "sale", "return", "damage", "correction", "transfer", "online_order", "pos"]),
+  note: z.string().trim().max(500).optional()
+});
+
+export const inventoryAdjust = onCall({ region: REGION, maxInstances: 10 }, async (request) => {
+  const actor = requireRole(request, ["super_admin", "admin", "inventory_manager"]);
+  const parsed = inventoryAdjustSchema.safeParse(request.data);
+  if (!parsed.success) throw new HttpsError("invalid-argument", "Enter a valid stock adjustment.");
+  const input = parsed.data;
+  const productRef = db.collection("products").doc(input.productId);
+  const movementRef = db.collection("inventory_movements").doc();
+  const auditRef = db.collection("audit_logs").doc();
+
+  await db.runTransaction(async (tx) => {
+    const snapshot = await tx.get(productRef);
+    if (!snapshot.exists) throw new HttpsError("not-found", "The product was not found.");
+    const data = snapshot.data() ?? {};
+    const stock = (data.stock ?? {}) as Record<string, unknown>;
+    const variants = Array.isArray(data.variants) ? data.variants as Record<string, unknown>[] : [];
+    let nextVariants = variants;
+    let nextQuantity = Number(stock.quantity ?? 0);
+    let size: string | null = null;
+    let colour: string | null = typeof data.colour === "string" ? data.colour : null;
+    if (input.variantId) {
+      const index = variants.findIndex((item) => item.id === input.variantId);
+      if (index < 0) throw new HttpsError("not-found", "The product size was not found.");
+      const target = variants[index];
+      const next = Number(target.stockQuantity ?? 0) + input.delta;
+      if (next < 0) throw new HttpsError("failed-precondition", "Stock cannot go below zero.");
+      nextVariants = variants.map((item, itemIndex) => itemIndex === index
+        ? { ...item, stockQuantity: next, stockStatus: next === 0 ? "out_of_stock" : next <= 5 ? "low_stock" : "in_stock" }
+        : item);
+      nextQuantity = nextVariants.reduce((sum, item) => sum + Number(item.stockQuantity ?? 0), 0);
+      size = typeof target.size === "string" ? target.size : null;
+      colour = typeof target.colour === "string" ? target.colour : colour;
+    } else {
+      nextQuantity += input.delta;
+      if (nextQuantity < 0) throw new HttpsError("failed-precondition", "Stock cannot go below zero.");
+    }
+    const status = nextQuantity === 0 ? "out_of_stock" : nextQuantity <= 5 ? "low_stock" : "in_stock";
+    const at = FieldValue.serverTimestamp();
+    tx.update(productRef, {
+      variants: nextVariants,
+      stock: {
+        ...stock, quantity: nextQuantity,
+        status: stock.isPublic === true ? status : "availability_to_confirm",
+        label: stock.isPublic === true ? status.replaceAll("_", " ") : "Made to order"
+      },
+      updatedAt: at
+    });
+    tx.create(movementRef, {
+      productId: input.productId, variantId: input.variantId ?? null,
+      delta: input.delta, reason: input.reason, note: input.note ?? null,
+      size, colour, actorUid: actor.uid, actorEmail: actor.email, createdAt: at
+    });
+    tx.create(auditRef, {
+      action: "stock.adjusted", entity: "product", entityId: input.productId,
+      details: { delta: input.delta, variantId: input.variantId ?? null, reason: input.reason },
+      actorUid: actor.uid, actorEmail: actor.email, createdAt: at
+    });
+  });
+  return { ok: true };
+});
+
+const financeEntrySchema = z.object({
+  kind: z.enum(["purchase", "expense"]),
+  description: z.string().trim().min(2).max(200),
+  category: z.string().trim().min(1).max(40),
+  supplier: z.string().trim().max(120).optional(),
+  amountPkr: z.number().finite().positive().max(100000000),
+  paidAt: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+  reference: z.string().trim().max(80).optional(),
+  note: z.string().trim().max(500).optional()
+});
+
+export const createFinanceEntry = onCall({ region: REGION, maxInstances: 5 }, async (request) => {
+  const actor = requireRole(request, ["super_admin", "admin"]);
+  const parsed = financeEntrySchema.safeParse(request.data);
+  if (!parsed.success) throw new HttpsError("invalid-argument", "Check the finance entry details.");
+  const input = parsed.data;
+  const ref = db.collection(input.kind === "purchase" ? "purchases" : "expenses").doc();
+  const auditRef = db.collection("audit_logs").doc();
+  const entry = {
+    kind: input.kind, category: input.category, supplier: input.supplier ?? null,
+    description: input.description, amountPkr: input.amountPkr, paidAt: input.paidAt,
+    reference: input.reference ?? null, note: input.note ?? null,
+    createdAt: new Date().toISOString(), recordedByUid: actor.uid, recordedByEmail: actor.email
+  };
+  const now = FieldValue.serverTimestamp();
+  await db.runTransaction(async (tx) => {
+    tx.create(ref, { ...entry, _ts: now });
+    tx.create(auditRef, {
+      action: input.kind === "purchase" ? "finance.purchase" : "finance.expense",
+      entity: input.kind, entityId: ref.id,
+      details: { description: input.description, amountPkr: input.amountPkr, category: input.category, paidAt: input.paidAt },
+      actorUid: actor.uid, actorEmail: actor.email, createdAt: now
+    });
+  });
+  return { entry: { id: ref.id, ...entry } };
+});
