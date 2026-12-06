@@ -130,6 +130,7 @@ export const staffUpdate = onCall({ region: REGION, maxInstances: 5, enforceAppC
 
   await auth.setCustomUserClaims(input.uid, { ...(target.customClaims ?? {}), role: nextRole });
   await auth.updateUser(input.uid, { disabled: nextStatus !== "active" });
+  await auth.revokeRefreshTokens(input.uid);
   await targetProfile.set({
     role: nextRole, status: nextStatus,
     updatedAt: FieldValue.serverTimestamp(), updatedByUid: actor.uid
