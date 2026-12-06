@@ -135,9 +135,10 @@ test('inventory roles cannot directly change stock or variants', async () => {
   }));
 });
 
-test('clients cannot write audit, POS, inventory, purchase or expense ledgers', async () => {
+test('staff audit events are append-only; business ledgers stay server-owned', async () => {
   const admin = env.authenticatedContext('admin-2', { role: 'admin' }).firestore();
-  await assertFails(setDoc(doc(admin, 'audit_logs', 'fake'), { actorUid: 'admin-2' }));
+  await assertSucceeds(setDoc(doc(admin, 'audit_logs', 'own-event'), { actorUid: 'admin-2', action: 'test' }));
+  await assertFails(setDoc(doc(admin, 'audit_logs', 'forged-event'), { actorUid: 'other-user', action: 'test' }));
   await assertFails(setDoc(doc(admin, 'pos_sales', 'fake'), { cashierUid: 'admin-2' }));
   await assertFails(setDoc(doc(admin, 'inventory_movements', 'fake'), { delta: 500 }));
   await assertFails(setDoc(doc(admin, 'purchases', 'fake'), { amountPkr: 1, recordedByUid: 'admin-2' }));
