@@ -219,7 +219,8 @@ Implemented on `fix/llh-production-readiness` after the full audit:
 - Functions staff management now trusts only a verified `super_admin` custom claim; it no longer trusts a profile role or matching email.
 - Customer profile writes are self-only and cannot change role, status, email or claims.
 - Direct client writes to orders, order tracking, checkout sessions, POS sales, audit logs, inventory movements, purchases and expenses are denied.
-- Direct client stock/variant changes are denied.
+- Direct client stock/variant changes are denied; stock adjustments and variant edits use trusted callables.
+- POS sales, finance entries, order status/payment changes and cancellations use trusted callables. Cancellation restores the stock reservation and records the movement.
 - Checkout was moved from browser-side writes into a Gen 2 callable. It validates products/prices, checks shipping/payment configuration, reserves available stock, and creates order, tracking and idempotency records in a Firestore transaction.
 - Emulator tests cover email-only owner denial, role escalation, direct order creation, stock tampering and protected ledgers.
 - Staff provisioning returns both password setup and email verification links.
@@ -228,7 +229,7 @@ Important limitations still open:
 
 - Functions Gen 2 is not deployed. The checkout UI will not complete orders until the callable is deployed to the Blaze-enabled Firebase project.
 - App Check is not yet configured in the web client or enforced on callables.
-- POS, purchases, expenses and inventory management client writes are intentionally blocked until trusted server operations are implemented. These admin workflows need their callable replacements before production launch.
+- Trusted callables now cover POS sale posting, stock adjustments, variant stock editing, purchase/expense entries, order status transitions and payment status updates. These have build/typecheck coverage, but still need callable integration tests and live acceptance tests.
 - The owner custom claim bootstrap procedure and verified owner account are still outstanding.
 - New orders now receive a random 256-bit private tracking token, delivered only in the confirmation link; legacy orders retain the old number/phone lookup path. Rate limiting and a customer recovery/OTP flow remain outstanding.
 - Open Graph preview image still carries the old brand text.
