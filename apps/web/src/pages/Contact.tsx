@@ -34,13 +34,13 @@ export function ContactPage() {
         <div className="wrap contact-layout">
           <div className="stack" style={{ gap: '1.2rem' }}>
             <div className="panel panel--pad" style={{ display: 'grid', gap: '0.35rem' }}>
-              <span className="eyebrow eyebrow--bare">Legacy Leathers · Peshawar</span>
+              <span className="eyebrow eyebrow--bare">Legacy Leather House · Peshawar</span>
               <p className="muted" style={{ margin: 0 }}>
                 Leather goods shop · Clothing shop · Shopping &amp; retail
               </p>
               <p className="muted" style={{ margin: 0 }}>
                 Premium leather jackets and bags, custom designs, retail and wholesale. Visit the
-                workshop in Afghan Colony or order remotely.
+                workshop in Zaryab Colony or order remotely.
               </p>
             </div>
             <div className="contact-card panel panel--pad">
@@ -88,7 +88,7 @@ export function ContactPage() {
               <div className="panel panel--pad stack">
                 <Icon name="pin" size={20} />
                 <span className="label">Atelier</span>
-                <p>{contact?.address ?? 'Afghan Colony Street #02, Opposite Master Snooker Club, Peshawar, Pakistan'}</p>
+                <p>{contact?.address ?? 'Zaryab Colony, Peshawar, Pakistan'}</p>
               </div>
               <div className="panel panel--pad stack">
                 <Icon name="truck" size={20} />
@@ -121,7 +121,7 @@ export function ContactPage() {
           <aside className="stack" style={{ gap: '1.2rem' }}>
             <div className="panel panel--pad stack">
               <span className="eyebrow eyebrow--bare">Find the atelier</span>
-              <p className="muted">{contact?.address ?? 'Afghan Colony Street #02, Opposite Master Snooker Club, Peshawar, Pakistan'}</p>
+              <p className="muted">{contact?.address ?? 'Zaryab Colony, Peshawar, Pakistan'}</p>
               {contact?.mapUrl && (
                 <a className="btn btn--outline" href={contact.mapUrl} target="_blank" rel="noreferrer noopener">
                   <Icon name="pin" size={16} /> Open in maps
