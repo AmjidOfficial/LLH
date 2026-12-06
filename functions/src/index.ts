@@ -3,6 +3,7 @@ import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions";
+import crypto from "node:crypto";
 import { z } from "zod";
 
 initializeApp();
@@ -141,4 +142,139 @@ export const staffUpdate = onCall({ region: REGION, maxInstances: 5, enforceAppC
 
 export const backendHealth = onCall({ region: REGION, maxInstances: 2, enforceAppCheck: true }, async () => {
   return { ok: true, service: "llh-functions", region: REGION, timestamp: new Date().toISOString() };
+});
+const checkoutSchema = z.object({
+  customer: z.object({
+    name: z.string().trim().min(2).max(100),
+    phone: z.string().trim().min(7).max(30),
+    email: z.string().trim().email().max(254).or(z.literal("")).optional()
+  }),
+  address: z.record(z.string(), z.string().trim().max(200)).default({}),
+  items: z.array(z.object({
+    productId: z.string().trim().min(1).max(128),
+    variantId: z.string().trim().min(1).max(128).optional(),
+    quantity: z.number().int().min(1).max(10)
+  })).min(1).max(20),
+  zoneId: z.enum(["static-peshawar", "static-pakistan"]),
+  paymentMethod: z.enum(["cod", "bank_transfer"]),
+  note: z.string().trim().max(1000).optional(),
+  consent: z.literal(true)
+});
+
+export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppCheck: true }, async (request) => {
+  const parsed = checkoutSchema.safeParse(request.data);
+  if (!parsed.success) {
+    throw new HttpsError("invalid-argument", "Check your contact, delivery and order details.");
+  }
+  const input = parsed.data;
+  const idempotencyKey = String(request.rawRequest.headers["idempotency-key"] ?? "");
+  if (!/^[a-zA-Z0-9-]{16,80}$/.test(idempotencyKey)) {
+    throw new HttpsError("invalid-argument", "A valid checkout session key is required.");
+  }
+  const sessionRef = db.collection("checkout_sessions").doc(idempotencyKey);
+  const orderRef = db.collection("orders").doc();
+  const trackingId = crypto.randomBytes(32).toString("hex");
+  const trackingRef = db.collection("order_tracking").doc(trackingId);
+  const orderNumber = `LLH-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  const now = new Date().toISOString();
+
+  const result = await db.runTransaction(async (tx) => {
+    const existing = await tx.get(sessionRef);
+    if (existing.exists) return existing.get("order");
+
+    const productRefs = input.items.map((item) => db.collection("products").doc(item.productId));
+    const snapshots = await Promise.all(productRefs.map((ref) => tx.get(ref)));
+    const problems: { productId: string; title: string; reason: string }[] = [];
+    const orderItems: Record<string, unknown>[] = [];
+    const updates: { ref: FirebaseFirestore.DocumentReference; stock: Record<string, unknown>; variants?: Record<string, unknown>[] }[] = [];
+    let subtotal = 0;
+
+    input.items.forEach((line, index) => {
+      const snap = snapshots[index];
+      if (!snap.exists) {
+        problems.push({ productId: line.productId, title: line.productId, reason: "This piece is no longer in the catalogue." });
+        return;
+      }
+      const data = snap.data() ?? {};
+      const price = (data.price ?? {}) as Record<string, unknown>;
+      const stock = (data.stock ?? {}) as Record<string, unknown>;
+      const variants = Array.isArray(data.variants) ? data.variants as Record<string, unknown>[] : [];
+      const title = String(data.title ?? "Leather piece");
+      if (data.status === "archived" || price.status !== "fixed" || typeof price.amountPkr !== "number" || !Number.isFinite(price.amountPkr) || price.amountPkr < 0) {
+        problems.push({ productId: line.productId, title, reason: "This piece is not available for online purchase." });
+        return;
+      }
+      let unitPrice = price.amountPkr;
+      let nextVariants = variants;
+      if (line.variantId) {
+        const variantIndex = variants.findIndex((v) => v.id === line.variantId);
+        if (variantIndex < 0) {
+          problems.push({ productId: line.productId, title, reason: "That size is no longer offered." });
+          return;
+        }
+        const variant = variants[variantIndex];
+        const qty = Number(variant.stockQuantity ?? 0);
+        if (["sold", "out_of_stock"].includes(String(variant.stockStatus)) || qty < line.quantity) {
+          problems.push({ productId: line.productId, title, reason: "Not enough stock for that size." });
+          return;
+        }
+        if (typeof variant.pricePkr === "number") unitPrice = variant.pricePkr;
+        nextVariants = variants.map((v, i) => i === variantIndex ? { ...v, stockQuantity: qty - line.quantity, stockStatus: qty - line.quantity === 0 ? "out_of_stock" : "in_stock" } : v);
+      } else if (stock.isPublic === true) {
+        const qty = Number(stock.quantity ?? 0);
+        if (["sold", "out_of_stock"].includes(String(stock.status)) || qty < line.quantity) {
+          problems.push({ productId: line.productId, title, reason: "Not enough stock available." });
+          return;
+        }
+        updates.push({ ref: productRefs[index], stock: { ...stock, quantity: qty - line.quantity, status: qty - line.quantity === 0 ? "out_of_stock" : qty - line.quantity <= 2 ? "low_stock" : "in_stock" } });
+      }
+      subtotal += unitPrice * line.quantity;
+      orderItems.push({
+        id: `${line.productId}:${line.variantId ?? "default"}`,
+        name: title,
+        sku: line.variantId ? String(variants.find((v) => v.id === line.variantId)?.sku ?? data.sku ?? "") : String(data.sku ?? ""),
+        quantity: line.quantity,
+        unitPricePkr: unitPrice,
+        lineTotalPkr: unitPrice * line.quantity,
+        options: { size: line.variantId ? String(variants.find((v) => v.id === line.variantId)?.size ?? "") : null, colour: String(data.colour ?? "") || null }
+      });
+      if (line.variantId) updates.push({ ref: productRefs[index], stock, variants: nextVariants });
+    });
+
+    if (problems.length) throw new HttpsError("failed-precondition", "Some items changed while you were checking out.", { items: problems });
+    const shipping = input.zoneId === "static-peshawar" ? 0 : subtotal >= 50000 ? 0 : 500;
+    const total = subtotal + shipping;
+    const order = {
+      id: orderRef.id, orderNumber,
+      customer: { name: input.customer.name, phone: input.customer.phone, email: input.customer.email || null },
+      address: input.address,
+      totals: { subtotalPkr: subtotal, shippingPkr: shipping, discountPkr: 0, totalPkr: total },
+      payment: { method: input.paymentMethod, status: "pending" },
+      status: "placed", note: input.note ?? null, createdAt: now, updatedAt: now,
+      items: orderItems, timeline: [{ status: "placed", note: null, at: now }]
+    };
+    for (const update of updates) {
+      tx.update(update.ref, {
+        ...(update.variants ? { variants: update.variants } : { stock: update.stock }),
+        updatedAt: now
+      });
+      tx.create(db.collection("inventory_movements").doc(), {
+        productId: update.ref.id, delta: -1, reason: "online_order",
+        orderId: orderRef.id, createdAt: FieldValue.serverTimestamp()
+      });
+    }
+    tx.create(orderRef, {
+      ...order, customerUid: request.auth?.uid ?? null,
+      productIds: input.items.map((item) => item.productId), trackingId,
+      _ts: FieldValue.serverTimestamp()
+    });
+    // Public tracking contains no address, email, phone or payment details.
+    tx.create(trackingRef, {
+      orderId: orderRef.id, orderNumber, status: "placed",
+      totalPkr: total, createdAt: now
+    });
+    tx.create(sessionRef, { order, createdAt: now, _ts: FieldValue.serverTimestamp() });
+    return order;
+  });
+  return { order: result, trackingToken: trackingId };
 });
