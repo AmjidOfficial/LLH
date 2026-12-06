@@ -274,7 +274,7 @@ export function AdminPos() {
         <div className="pos-receipt panel panel--pad">
           <div className="pos-receipt__head">
             <div>
-              <span className="eyebrow eyebrow--bare">Legacy Leathers</span>
+              <span className="eyebrow eyebrow--bare">Legacy Leather House</span>
               <h2 className="mono">{receipt.saleNumber}</h2>
               <span className="hint">{dateTime(receipt.createdAt)}</span>
             </div>
