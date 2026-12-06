@@ -281,7 +281,7 @@ export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppChe
       });
     }
     tx.create(orderRef, {
-      ...order, customerUid: request.auth?.uid ?? null,
+      ...order, stockDeducted: true, customerUid: request.auth?.uid ?? null,
       productIds: input.items.map((item) => item.productId), trackingId,
       _ts: FieldValue.serverTimestamp()
     });
@@ -602,4 +602,129 @@ export const recordPosSale = onCall({ region: REGION, maxInstances: 10 }, async 
     return { id: saleRef.id, ...saleData };
   });
   return { sale };
+});
+
+
+const orderStatusSchema = z.object({
+  orderId: z.string().trim().min(1).max(128),
+  status: z.enum(["placed", "confirmed", "in_production", "quality_check", "dispatched", "delivered", "cancelled"]),
+  note: z.string().trim().max(500).optional()
+});
+
+export const updateOrderStatus = onCall({ region: REGION, maxInstances: 10 }, async (request) => {
+  const actor = requireRole(request, ["super_admin", "admin", "order_manager"]);
+  const parsed = orderStatusSchema.safeParse(request.data);
+  if (!parsed.success) throw new HttpsError("invalid-argument", "Choose a valid order status.");
+  const input = parsed.data;
+  const orderRef = db.collection("orders").doc(input.orderId);
+  const auditRef = db.collection("audit_logs").doc();
+
+  await db.runTransaction(async (tx) => {
+    const snapshot = await tx.get(orderRef);
+    if (!snapshot.exists) throw new HttpsError("not-found", "The order was not found.");
+    const order = snapshot.data() ?? {};
+    const current = String(order.status ?? "placed");
+    const transitions: Record<string, string[]> = {
+      placed: ["confirmed", "cancelled"],
+      confirmed: ["in_production", "cancelled"],
+      in_production: ["quality_check", "cancelled"],
+      quality_check: ["dispatched", "cancelled"],
+      dispatched: ["delivered"],
+      delivered: [],
+      cancelled: []
+    };
+    if (current !== input.status && !(transitions[current] ?? []).includes(input.status)) {
+      throw new HttpsError("failed-precondition", `Cannot move an order from ${current} to ${input.status}.`);
+    }
+
+    const trackingId = String(order.trackingId ?? "");
+    const trackingRef = trackingId ? db.collection("order_tracking").doc(trackingId) : null;
+    const trackingSnapshot = trackingRef ? await tx.get(trackingRef) : null;
+    const restoreStock = input.status === "cancelled" && order.stockDeducted === true && current !== "cancelled";
+    const productGroups = new Map<string, { quantity: number; variants: Map<string, number> }>();
+    if (restoreStock && Array.isArray(order.items)) {
+      for (const item of order.items as Record<string, unknown>[]) {
+        const parts = String(item.id ?? "").split(":");
+        const productId = parts[0];
+        const variantId = parts[1] && parts[1] !== "default" ? parts[1] : "";
+        const group = productGroups.get(productId) ?? { quantity: 0, variants: new Map<string, number>() };
+        group.quantity += Number(item.quantity ?? 0);
+        if (variantId) group.variants.set(variantId, (group.variants.get(variantId) ?? 0) + Number(item.quantity ?? 0));
+        productGroups.set(productId, group);
+      }
+    }
+    const productRefs = [...productGroups.keys()].map((id) => db.collection("products").doc(id));
+    const productSnapshots = await Promise.all(productRefs.map((ref) => tx.get(ref)));
+    const now = new Date().toISOString();
+    const timeline = [...(Array.isArray(order.timeline) ? order.timeline : []), { status: input.status, note: input.note ?? null, at: now }];
+
+    productSnapshots.forEach((productSnapshot, index) => {
+      if (!productSnapshot.exists) return;
+      const data = productSnapshot.data() ?? {};
+      const stock = (data.stock ?? {}) as Record<string, unknown>;
+      const variants = Array.isArray(data.variants) ? data.variants as Record<string, unknown>[] : [];
+      const group = productGroups.get(productRefs[index].id)!;
+      const nextVariants = variants.map((variant) => ({
+        ...variant,
+        ...(group.variants.has(String(variant.id)) ? { stockQuantity: Number(variant.stockQuantity ?? 0) + group.variants.get(String(variant.id))! } : {})
+      }));
+      const quantity = group.variants.size
+        ? nextVariants.reduce((sum, variant) => sum + Number(variant.stockQuantity ?? 0), 0)
+        : Number(stock.quantity ?? 0) + group.quantity;
+      const stockStatus = quantity === 0 ? "out_of_stock" : quantity <= 5 ? "low_stock" : "in_stock";
+      tx.update(productRefs[index], {
+        variants: nextVariants,
+        stock: { ...stock, quantity, status: stock.isPublic === true ? stockStatus : "availability_to_confirm", label: stockStatus.replaceAll("_", " ") },
+        updatedAt: now
+      });
+      tx.create(db.collection("inventory_movements").doc(), {
+        productId: productRefs[index].id, delta: group.quantity,
+        reason: "order_cancelled", orderId: input.orderId,
+        actorUid: actor.uid, actorEmail: actor.email, createdAt: now
+      });
+    });
+
+    tx.update(orderRef, {
+      status: input.status, timeline, updatedAt: now,
+      ...(restoreStock ? { stockDeducted: false } : {})
+    });
+    if (trackingRef && trackingSnapshot?.exists) {
+      tx.update(trackingRef, { status: input.status, timeline, updatedAt: now });
+    }
+    tx.create(auditRef, {
+      action: "order.status_changed", entity: "order", entityId: input.orderId,
+      details: { previousStatus: current, status: input.status, stockRestored: restoreStock },
+      actorUid: actor.uid, actorEmail: actor.email, createdAt: FieldValue.serverTimestamp()
+    });
+  });
+  return { ok: true };
+});
+
+export const updateOrderPayment = onCall({ region: REGION, maxInstances: 10 }, async (request) => {
+  const actor = requireRole(request, ["super_admin", "admin", "order_manager"]);
+  const parsed = z.object({
+    orderId: z.string().trim().min(1).max(128),
+    status: z.enum(["pending", "paid", "failed", "refunded"])
+  }).safeParse(request.data);
+  if (!parsed.success) throw new HttpsError("invalid-argument", "Choose a valid payment status.");
+  const { orderId, status } = parsed.data;
+  const orderRef = db.collection("orders").doc(orderId);
+  await db.runTransaction(async (tx) => {
+    const snapshot = await tx.get(orderRef);
+    if (!snapshot.exists) throw new HttpsError("not-found", "The order was not found.");
+    const order = snapshot.data() ?? {};
+    const payment = { ...((order.payment ?? {}) as Record<string, unknown>), status };
+    const trackingId = String(order.trackingId ?? "");
+    const trackingRef = trackingId ? db.collection("order_tracking").doc(trackingId) : null;
+    const trackingSnapshot = trackingRef ? await tx.get(trackingRef) : null;
+    const now = new Date().toISOString();
+    tx.update(orderRef, { payment, updatedAt: now });
+    if (trackingRef && trackingSnapshot?.exists) tx.update(trackingRef, { payment, paymentStatus: status, updatedAt: now });
+    tx.create(db.collection("audit_logs").doc(), {
+      action: "order.payment_changed", entity: "order", entityId: orderId,
+      details: { status }, actorUid: actor.uid, actorEmail: actor.email,
+      createdAt: FieldValue.serverTimestamp()
+    });
+  });
+  return { ok: true };
 });
