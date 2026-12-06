@@ -66,10 +66,10 @@ export function InstallPrompt() {
   };
 
   return (
-    <div className="install-bar" role="dialog" aria-label="Install the Legacy Leathers app">
+    <div className="install-bar" role="dialog" aria-label="Install the Legacy Leather House app">
       <img src="/brand/icon-192.jpg" alt="" width={40} height={40} />
       <div className="install-bar__copy">
-        <strong>Install Legacy Leathers</strong>
+        <strong>Install Legacy Leather House</strong>
         <span>
           {iosHint ? 'Tap Share, then “Add to Home Screen”.' : 'Keep the atelier one tap away on your home screen.'}
         </span>
