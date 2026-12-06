@@ -25,6 +25,23 @@ jobs:
       - run: npm run build
       - run: npm test
 
+  firebase-functions:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install function dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Type-check Firebase Functions
+        run: npm run typecheck
+      - name: Build Firebase Functions
+        run: npm run build
+
   tryon-worker:
     runs-on: ubuntu-latest
     defaults:
