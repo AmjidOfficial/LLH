@@ -175,7 +175,7 @@ export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppChe
   const sessionRef = db.collection("checkout_sessions").doc(idempotencyKey);
   const orderRef = db.collection("orders").doc();
   const orderNumber = `LLH-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
-  const trackingId = crypto.createHash("sha256").update(`${orderNumber}|${input.customer.phone.replace(/\\D+/g, "")}`).digest("hex");
+  const trackingId = crypto.randomBytes(32).toString("hex");
   const trackingRef = db.collection("order_tracking").doc(trackingId);
   const now = new Date().toISOString();
 
