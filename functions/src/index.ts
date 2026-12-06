@@ -152,7 +152,7 @@ const checkoutSchema = z.object({
     phone: z.string().trim().min(7).max(30),
     email: z.string().trim().email().max(254).or(z.literal("")).optional()
   }),
-  address: z.record(z.string(), z.string().trim().max(200)).default({}),
+  address: z.record(z.string(), z.string().trim().max(200)).refine((address) => Boolean(address.line1 && address.city && address.country), "Delivery address is incomplete"),
   items: z.array(z.object({
     productId: z.string().trim().min(1).max(128),
     variantId: z.string().trim().min(1).max(128).optional(),
@@ -182,6 +182,14 @@ export const checkout = onCall({ region: REGION, maxInstances: 10, enforceAppChe
   const result = await db.runTransaction(async (tx) => {
     const existing = await tx.get(sessionRef);
     if (existing.exists) return existing.get("order");
+    const settingsSnapshot = await tx.get(db.collection("store_settings").doc("app"));
+    const commerce = (settingsSnapshot.data()?.commerce ?? {}) as Record<string, unknown>;
+    if (input.paymentMethod === "bank_transfer" && commerce.bankTransferEnabled !== true) {
+      throw new HttpsError("failed-precondition", "Bank transfer is not enabled. Choose cash on delivery.");
+    }
+    if (commerce.codEnabled === false && input.paymentMethod === "cod") {
+      throw new HttpsError("failed-precondition", "Cash on delivery is not enabled.");
+    }
 
     const productRefs = input.items.map((item) => db.collection("products").doc(item.productId));
     const snapshots = await Promise.all(productRefs.map((ref) => tx.get(ref)));
