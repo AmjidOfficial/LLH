@@ -1084,168 +1084,12 @@ async function adminOrders(url: URL) {
 // confirmed online orders draw from one ledger.
 async function changeOrderStatus(id: string, body: Record<string, unknown>) {
   const status = assertEnum(str(body.status), ORDER_STATUSES, 'That order status');
-  const note = strOrNull(body.note);
-  const at = nowIso();
-  const fbUser = firebaseAuth.currentUser;
-  const orderRef = doc(db, 'orders', id);
-
-  const result = await runTransaction(db, async (tx) => {
-    const snapshot = await tx.get(orderRef);
-    if (!snapshot.exists()) throw new ApiError(404, 'not_found', 'That order could not be found.', null);
-    const stored = (snapshot.data() ?? {}) as DocumentData;
-    const existing = orderFrom(snapshot.id, stored);
-    const wasDeducted = stored.stockDeducted === true;
-    const direction: 'out' | 'in' | null =
-      status === 'confirmed' && !wasDeducted
-        ? 'out'
-        : status === 'cancelled' && wasDeducted
-          ? 'in'
-          : null;
-    const timeline = [...existing.timeline, { status, note, at }];
-
-    const productWrites = new Map<string, {
-      ref: DocumentReference;
-      data: { variants: AdminVariant[]; stock: AdminProduct['stock']; updatedAt: string };
-    }>();
-    const movements: Record<string, unknown>[] = [];
-
-    if (direction) {
-      const refs = existing.items.map((item) => doc(db, 'products', item.id.split(':')[0]));
-      const snapshots: DocumentSnapshot[] = [];
-      for (const productRef of refs) snapshots.push(await tx.get(productRef));
-
-      snapshots.forEach((productSnapshot, index) => {
-        const item = existing.items[index];
-        const quantity = item.quantity;
-        const rawVariant = item.id.split(':')[1];
-        const variantId = rawVariant && rawVariant !== 'default' ? rawVariant : null;
-        if (!productSnapshot.exists()) {
-          if (direction === 'out') {
-            throw new ApiError(
-              409,
-              'missing_product',
-              `${item.name} is no longer in the catalogue. Restore the piece before confirming.`,
-              null
-            );
-          }
-          return;
-        }
-        const product = productFromDoc(productSnapshot.id, (productSnapshot.data() ?? {}) as DocumentData);
-        const pendingWrite = productWrites.get(product.id);
-        const currentStock = pendingWrite?.data.stock ?? product.stock;
-        const variants = pendingWrite?.data.variants ?? product.variants ?? [];
-        const variant = variantId ? variants.find((row) => row.id === variantId) ?? null : null;
-
-        if (direction === 'out') {
-          if (!product.stock.isPublic && !variant) return;
-          if (variantId && variants.length > 0 && !variant) {
-            throw new ApiError(409, 'variant_missing', `That size of ${product.title} is no longer offered.`, null);
-          }
-          if (variant && variant.stockQuantity < quantity) {
-            throw new ApiError(
-              409,
-              'out_of_stock',
-              `Only ${variant.stockQuantity} left of ${product.title} in that size.`,
-              null
-            );
-          }
-          if (!variant && currentStock.quantity < quantity) {
-            throw new ApiError(409, 'out_of_stock', `Only ${currentStock.quantity} left of ${product.title}.`, null);
-          }
-        } else if (!product.stock.isPublic && !variant) {
-          return;
-        }
-
-        const delta = direction === 'out' ? -quantity : quantity;
-        const nextVariants = variant
-          ? variants.map((row) => {
-              if (row.id !== variant.id) return row;
-              const next = row.stockQuantity + delta;
-              const nextVariantStatus: StockStatus =
-                next <= 0 ? 'out_of_stock' : next <= 5 ? 'low_stock' : 'in_stock';
-              return { ...row, stockQuantity: next, stockStatus: nextVariantStatus };
-            })
-          : variants;
-        const nextQuantity = currentStock.quantity + delta;
-        const nextStatus: StockStatus =
-          nextQuantity <= 0 ? 'out_of_stock' : nextQuantity <= 5 ? 'low_stock' : 'in_stock';
-
-        productWrites.set(product.id, {
-          ref: refs[index],
-          data: {
-            variants: nextVariants,
-            stock: {
-              ...currentStock,
-              quantity: nextQuantity,
-              status: nextStatus,
-              label: stockLabel(nextStatus)
-            },
-            updatedAt: at
-          }
-        });
-        movements.push({
-          productId: product.id,
-          variantId: variant?.id ?? null,
-          delta,
-          reason: direction === 'out' ? 'order_confirmed' : 'order_cancelled',
-          note: existing.orderNumber,
-          size: variant?.size ?? null,
-          colour: variant?.colour ?? product.colour,
-          actorEmail: fbUser?.email ?? null,
-          createdAt: at,
-          _ts: serverTimestamp()
-        });
-      });
-    }
-
-    tx.update(orderRef, {
-      status,
-      timeline,
-      updatedAt: at,
-      _ts: serverTimestamp(),
-      ...(direction === 'out' ? { stockDeducted: true, stockDeductedAt: at } : {}),
-      ...(direction === 'in' ? { stockDeducted: false, stockReturnedAt: at } : {})
-    });
-    const trackId = str(stored.trackingId);
-    if (trackId) {
-      tx.update(doc(db, 'order_tracking', trackId), { status, timeline, updatedAt: at });
-    }
-    for (const write of productWrites.values()) tx.update(write.ref, write.data);
-    for (const movement of movements) {
-      tx.set(doc(collection(db, 'inventory_movements')), movement);
-    }
-
-    return {
-      previous: existing.status,
-      deducted: direction === 'out',
-      restocked: direction === 'in',
-      order: orderFrom(id, {
-        ...stored,
-        status,
-        timeline,
-        updatedAt: at,
-        ...(direction === 'out' ? { stockDeducted: true } : {})
-      })
-    };
-  });
-
-  await audit('order.status_changed', 'order', id, {
-    from: result.previous,
-    to: status,
-    note,
-    stockDeducted: result.deducted || undefined,
-    stockReturned: result.restocked || undefined
-  });
-  return { order: result.order };
-}
-
-async function adminBespoke(url: URL) {
-  const status = url.searchParams.get('status');
-  const snapshot = await getDocs(collection(db, 'bespoke_orders'));
-  let items = snapshot.docs.map((item) => bespokeFrom(item.id, item.data()));
-  if (status && status !== 'all') items = items.filter((item) => item.status === status);
-  items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  return { items };
+  const callable = httpsCallable<{ orderId: string; status: string; note?: string }, { ok: boolean }>(firebaseFunctions, 'updateOrderStatus');
+  try {
+    return (await callable({ orderId: id, status, note: strOrNull(body.note) ?? undefined })).data;
+  } catch (error) {
+    throw toApiError(error, '/api/admin/orders/status');
+  }
 }
 
 async function patchBespoke(id: string, body: Record<string, unknown>) {
@@ -1898,14 +1742,9 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
   if (orderPayment && method === 'PATCH') {
     const id = decodeURIComponent(orderPayment[1]);
     const status = assertEnum(str(((options.body ?? {}) as Record<string, unknown>).status), PAYMENT_STATUSES, 'That payment status');
-    const snapshot = await getDoc(doc(db, 'orders', id));
-    if (!snapshot.exists()) throw new ApiError(404, 'not_found', 'That order could not be found.', null);
-    const payment = { ...((snapshot.data().payment ?? {}) as Record<string, unknown>), status };
-    await updateDoc(doc(db, 'orders', id), { payment, updatedAt: nowIso() });
-    const trackId = str(snapshot.data().trackingId);
-    if (trackId) await updateDoc(doc(db, 'order_tracking', trackId), { paymentStatus: status, payment, updatedAt: nowIso() });
-    await audit('order.payment_changed', 'order', id, { status });
-    return { ok: true };
+    const callable = httpsCallable<{ orderId: string; status: string }, { ok: boolean }>(firebaseFunctions, 'updateOrderPayment');
+    try { return (await callable({ orderId: id, status })).data; }
+    catch (error) { throw toApiError(error, '/api/admin/orders/payment'); }
   }
   const orderDetail = path.match(/^\/api\/admin\/orders\/([^/]+)$/);
   if (orderDetail && method === 'GET') {
