@@ -61,13 +61,25 @@ function group<T extends object>(defaults: T, stored: unknown): T {
 
 export function mergeSettings(raw: unknown): SettingsMap {
   const data = (raw ?? {}) as Partial<SettingsMap>;
-  return {
-    brand: group(DEFAULT_SETTINGS.brand, data.brand),
-    contact: group(DEFAULT_SETTINGS.contact, data.contact),
-    social: group(DEFAULT_SETTINGS.social, data.social),
-    commerce: group(DEFAULT_SETTINGS.commerce, data.commerce),
-    policies: group(DEFAULT_SETTINGS.policies, data.policies)
-  };
+  const brand = group(DEFAULT_SETTINGS.brand, data.brand);
+  const contact = group(DEFAULT_SETTINGS.contact, data.contact);
+  const social = group(DEFAULT_SETTINGS.social, data.social);
+  const commerce = group(DEFAULT_SETTINGS.commerce, data.commerce);
+  const policies = group(DEFAULT_SETTINGS.policies, data.policies);
+
+  // Migrate known display-only legacy values in old Firestore settings without
+  // overwriting custom contact details or unrelated owner-managed settings.
+  if (brand.name.trim().toLowerCase() === 'legacy leathers') brand.name = DEFAULT_SETTINGS.brand.name;
+  if (brand.shortName.trim().toUpperCase() === 'LL') brand.shortName = DEFAULT_SETTINGS.brand.shortName;
+  if (contact.address.toLowerCase().includes('afghan colony')) {
+    contact.address = DEFAULT_SETTINGS.contact.address;
+    contact.mapUrl = DEFAULT_SETTINGS.contact.mapUrl;
+  }
+  if (policies.terms.includes('Legacy Leathers')) {
+    policies.terms = policies.terms.replace(/Legacy Leathers/g, 'Legacy Leather House');
+  }
+
+  return { brand, contact, social, commerce, policies };
 }
 
 export function firestoreMessage(error: unknown): string {
