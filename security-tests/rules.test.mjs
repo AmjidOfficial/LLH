@@ -143,3 +143,12 @@ test('clients cannot write audit, POS, inventory, purchase or expense ledgers', 
   await assertFails(setDoc(doc(admin, 'purchases', 'fake'), { amountPkr: 1, recordedByUid: 'admin-2' }));
   await assertFails(setDoc(doc(admin, 'expenses', 'fake'), { amountPkr: 1, recordedByUid: 'admin-2' }));
 });
+
+test('matching owner email without a staff claim cannot write Storage files', async () => {
+  const emailOnly = env.authenticatedContext('owner-email-only', {
+    email: 'owner@legacyleatherhouse.pk', email_verified: true
+  }).storage();
+  await assertFails(uploadBytes(ref(emailOnly, 'product_images/owner-test.jpg'), new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), {
+    contentType: 'image/jpeg'
+  }));
+});
