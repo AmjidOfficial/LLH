@@ -188,7 +188,7 @@ function toApiError(error: unknown, path: string): ApiError {
   const code =
     typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : '';
   const message = error instanceof Error ? error.message : 'The atelier database could not complete that request.';
-  if (code === 'permission-denied') {
+  if (code.endsWith('permission-denied')) {
     return new ApiError(
       403,
       'permission_denied',
@@ -196,13 +196,13 @@ function toApiError(error: unknown, path: string): ApiError {
       null
     );
   }
-  if (code === 'unauthenticated') {
+  if (code.endsWith('unauthenticated')) {
     return new ApiError(401, 'unauthenticated', 'Your session has expired. Sign in again.', null);
   }
-  if (code === 'unavailable') {
+  if (code.endsWith('unavailable')) {
     return new ApiError(503, 'unavailable', 'The atelier database is unreachable right now. Check the connection and retry.', null);
   }
-  if (code === 'failed-precondition') {
+  if (code.endsWith('failed-precondition')) {
     return new ApiError(503, 'index_required', message, null);
   }
   console.error('[atelier-data]', path, error);
