@@ -166,7 +166,7 @@ export function CheckoutPage() {
               >
                 <Icon name="whatsapp" size={16} /> Send order number on WhatsApp
               </a>
-              <Link to={`/track?number=${placed.orderNumber}`} className="btn btn--outline">
+              <Link to={placed.trackingToken ? `/track?token=${placed.trackingToken}` : `/track?number=${placed.orderNumber}`} className="btn btn--outline">
                 Track this order
               </Link>
               <Link to="/shop" className="btn btn--ghost">
