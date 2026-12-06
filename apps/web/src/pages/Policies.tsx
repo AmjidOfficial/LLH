@@ -9,7 +9,7 @@ const POLICY_META: Record<PolicyKey, { eyebrow: string; title: string; lead: str
   shipping: {
     eyebrow: 'Policies',
     title: 'Shipping & returns',
-    lead: 'How delivery, confirmation and fault returns work at Legacy Leathers.'
+    lead: 'How delivery, confirmation and fault returns work at Legacy Leather House.'
   },
   returns: {
     eyebrow: 'Policies',
@@ -106,7 +106,7 @@ export function PolicyPage({ kind }: { kind: PolicyKey }) {
                 <ul className="feature-list">
                   <li>Prices marked “on request” are quotations, not offers for immediate sale.</li>
                   <li>AI try-on previews, where available, are visual estimates, not measurements.</li>
-                  <li>Brand names and marks on this site belong to Legacy Leathers.</li>
+                  <li>Brand names and marks on this site belong to Legacy Leather House.</li>
                 </ul>
               </div>
             )}
