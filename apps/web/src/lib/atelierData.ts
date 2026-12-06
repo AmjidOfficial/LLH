@@ -1623,11 +1623,12 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
     const existing = (await loadAllProducts()).find((item) => item.id === id);
     if (!existing) throw new ApiError(404, 'not_found', 'That piece could not be found.', null);
     const at = nowIso();
-    await setDoc(
-      doc(db, 'products', id),
-      { ...existing, status: archive ? 'archived' : 'active', archivedAt: archive ? at : null, updatedAt: at, _ts: serverTimestamp() },
-      { merge: true }
-    );
+    await updateDoc(doc(db, 'products', id), {
+      status: archive ? 'archived' : 'active',
+      archivedAt: archive ? at : null,
+      updatedAt: at,
+      _ts: serverTimestamp()
+    });
     await audit(archive ? 'product.archived' : 'product.restored', 'product', id, { title: existing.title });
     return { ok: true };
   }
@@ -1702,9 +1703,10 @@ async function route(method: string, url: URL, options: DataRequest): Promise<un
     if (!base) throw new ApiError(404, 'not_found', 'That piece could not be found.', null);
     const body = (options.body ?? {}) as Record<string, unknown>;
     const product = productWrite(id, body, base);
-    await setDoc(doc(db, 'products', id), product, { merge: true });
+    const { stock: _stock, variants: _variants, ...catalogueFields } = product;
+    await updateDoc(doc(db, 'products', id), { ...catalogueFields, _ts: serverTimestamp() });
     await audit('product.updated', 'product', id, { fields: Object.keys(body), title: product.title });
-    return { product };
+    return { product: { ...product, stock: base.stock, variants: base.variants } };
   }
   if (productDetailAdmin && method === 'DELETE') {
     const id = decodeURIComponent(productDetailAdmin[1]);
