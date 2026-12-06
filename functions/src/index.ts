@@ -476,3 +476,126 @@ export const saveProductVariants = onCall({ region: REGION, maxInstances: 10 }, 
   });
   return { ok: true };
 });
+
+
+const posSaleSchema = z.object({
+  items: z.array(z.object({
+    productId: z.string().trim().min(1).max(128),
+    variantId: z.string().trim().min(1).max(128).nullable().optional(),
+    quantity: z.number().int().min(1).max(20),
+    unitPricePkr: z.number().finite().positive().max(100000000).optional()
+  })).min(1).max(40),
+  paymentMethod: z.enum(["cash", "card", "bank_transfer"]),
+  taxPct: z.number().finite().min(0).max(30).default(0),
+  discountPkr: z.number().finite().min(0).max(100000000).default(0),
+  note: z.string().trim().max(500).optional()
+});
+
+export const recordPosSale = onCall({ region: REGION, maxInstances: 10 }, async (request) => {
+  const actor = requireRole(request, ["super_admin", "admin", "order_manager"]);
+  const canOverride = actor.role === "super_admin" || actor.role === "admin";
+  const parsed = posSaleSchema.safeParse(request.data);
+  if (!parsed.success) throw new HttpsError("invalid-argument", "Check the counter sale details.");
+  const input = parsed.data;
+  const seen = new Set<string>();
+  for (const line of input.items) {
+    const key = line.productId + ":" + (line.variantId ?? "default");
+    if (seen.has(key)) throw new HttpsError("invalid-argument", "Combine duplicate product and size lines.");
+    seen.add(key);
+  }
+
+  const refs = input.items.map((line) => db.collection("products").doc(line.productId));
+  const saleRef = db.collection("pos_sales").doc();
+  const saleNumber = `POS-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  const now = new Date().toISOString();
+
+  const sale = await db.runTransaction(async (tx) => {
+    const snapshots = await Promise.all(refs.map((ref) => tx.get(ref)));
+    const writes = new Map<string, { ref: DocumentReference; stock: Record<string, unknown>; variants: Record<string, unknown>[]; delta: number }>();
+    const movements: Record<string, unknown>[] = [];
+    const items: Record<string, unknown>[] = [];
+    const overrides: Record<string, unknown>[] = [];
+    let subtotal = 0;
+
+    input.items.forEach((line, index) => {
+      const snapshot = snapshots[index];
+      if (!snapshot.exists) throw new HttpsError("failed-precondition", "A selected product no longer exists.");
+      const product = snapshot.data() ?? {};
+      const title = String(product.title ?? "Leather piece");
+      const price = (product.price ?? {}) as Record<string, unknown>;
+      const baseStock = (product.stock ?? {}) as Record<string, unknown>;
+      const pending = writes.get(line.productId);
+      let variants = pending?.variants ?? (Array.isArray(product.variants) ? product.variants as Record<string, unknown>[] : []);
+      const stock = pending?.stock ?? baseStock;
+      if (product.status === "archived" || price.status === "sold") throw new HttpsError("failed-precondition", `${title} is not available for sale.`);
+      const variantId = line.variantId ?? null;
+      let variant: Record<string, unknown> | null = null;
+      if (variants.length > 0) {
+        variant = variants.find((entry) => entry.id === variantId) ?? null;
+        if (!variant) throw new HttpsError("failed-precondition", `Choose an available size for ${title}.`);
+      }
+      const tracksStock = stock.isPublic === true;
+      const currentQty = variant ? Number(variant.stockQuantity ?? 0) : Number(stock.quantity ?? 0);
+      if (tracksStock && (["sold", "out_of_stock"].includes(String(variant?.stockStatus ?? stock.status)) || currentQty < line.quantity)) {
+        throw new HttpsError("failed-precondition", `Not enough stock is available for ${title}.`);
+      }
+      const cataloguePrice = typeof variant?.pricePkr === "number" ? variant.pricePkr : typeof price.amountPkr === "number" ? price.amountPkr : null;
+      let unitPrice = cataloguePrice;
+      if (line.unitPricePkr !== undefined) {
+        if (!canOverride) throw new HttpsError("permission-denied", "Only an admin can override the counter price.");
+        unitPrice = Math.round(line.unitPricePkr);
+        if (unitPrice !== cataloguePrice) overrides.push({ productId: line.productId, variantId, cataloguePkr: cataloguePrice, chargedPkr: unitPrice });
+      }
+      if (unitPrice === null || unitPrice <= 0) throw new HttpsError("failed-precondition", `${title} needs an approved counter price.`);
+      const lineTotal = unitPrice * line.quantity;
+      subtotal += lineTotal;
+      items.push({
+        productId: line.productId, name: title,
+        sku: String(variant?.sku ?? product.sku ?? ""), variantId,
+        size: variant?.size ?? null, colour: variant?.colour ?? product.colour ?? null,
+        quantity: line.quantity, unitPricePkr: unitPrice, lineTotalPkr: lineTotal
+      });
+
+      if (tracksStock) {
+        const nextQty = currentQty - line.quantity;
+        if (variant) {
+          variants = variants.map((entry) => entry.id === variantId
+            ? { ...entry, stockQuantity: nextQty, stockStatus: nextQty === 0 ? "out_of_stock" : nextQty <= 5 ? "low_stock" : "in_stock" }
+            : entry);
+        }
+        const totalQty = variant ? variants.reduce((sum, entry) => sum + Number(entry.stockQuantity ?? 0), 0) : nextQty;
+        const nextStatus = totalQty === 0 ? "out_of_stock" : totalQty <= 5 ? "low_stock" : "in_stock";
+        const nextStock = { ...stock, quantity: totalQty, status: nextStatus, label: nextStatus.replaceAll("_", " ") };
+        writes.set(line.productId, { ref: refs[index], stock: nextStock, variants, delta: (pending?.delta ?? 0) - line.quantity });
+        movements.push({
+          productId: line.productId, variantId, delta: -line.quantity, reason: "pos",
+          note: `POS ${saleNumber}`, size: variant?.size ?? null,
+          colour: variant?.colour ?? product.colour ?? null,
+          actorUid: actor.uid, actorEmail: actor.email, createdAt: now
+        });
+      }
+    });
+
+    const discount = Math.min(input.discountPkr, subtotal);
+    const tax = Math.round((subtotal - discount) * input.taxPct) / 100;
+    const total = subtotal - discount + tax;
+    const saleData = {
+      saleNumber, status: "completed", items,
+      totals: { subtotalPkr: subtotal, discountPkr: discount, taxPkr: tax, totalPkr: total },
+      paymentMethod: input.paymentMethod, cashierEmail: actor.email, cashierUid: actor.uid,
+      note: input.note ?? null, createdAt: now
+    };
+    tx.create(saleRef, { ...saleData, _ts: FieldValue.serverTimestamp() });
+    for (const write of writes.values()) {
+      tx.update(write.ref, { stock: write.stock, variants: write.variants, updatedAt: FieldValue.serverTimestamp() });
+    }
+    for (const movement of movements) tx.create(db.collection("inventory_movements").doc(), movement);
+    tx.create(db.collection("audit_logs").doc(), {
+      action: "pos.sale", entity: "pos_sale", entityId: saleRef.id,
+      details: { saleNumber, totalPkr: total, itemCount: items.length, paymentMethod: input.paymentMethod, priceOverrides: overrides },
+      actorUid: actor.uid, actorEmail: actor.email, createdAt: FieldValue.serverTimestamp()
+    });
+    return { id: saleRef.id, ...saleData };
+  });
+  return { sale };
+});
