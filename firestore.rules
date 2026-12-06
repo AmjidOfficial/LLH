@@ -81,7 +81,11 @@ service cloud.firestore {
 
     match /bespoke_tracking/{trackId} {
       allow get: if true;
-      allow list, create, update, delete: if false;
+      allow list, create: if false;
+      allow update: if canOrders()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'quotePkr', 'quoteNotes', 'atelierNote', 'updatedAt']);
+      allow delete: if false;
     }
 
     match /posts/{postId} {
@@ -118,7 +122,8 @@ service cloud.firestore {
 
     match /audit_logs/{entryId} {
       allow read: if isStaff();
-      allow create, update, delete: if false;
+      allow create: if isStaff() && request.resource.data.actorUid == request.auth.uid;
+      allow update, delete: if false;
     }
 
     match /inventory_movements/{movementId} {
