@@ -908,37 +908,21 @@ async function createFinanceEntry(kind: 'purchase' | 'expense', body: Record<str
   if (!can(await currentRole(), 'finance:write')) {
     throw new ApiError(403, 'forbidden', 'Your role cannot record money movements.', null);
   }
-  const fbUser = await requireUser();
-  const description = str(body.description).trim();
-  if (description.length < 2 || description.length > 200) {
-    throw new ApiError(400, 'invalid_description', 'Describe what was bought or paid for (2–200 characters).', null);
+  const callable = httpsCallable<Record<string, unknown>, { entry: Record<string, unknown> }>(firebaseFunctions, 'createFinanceEntry');
+  try {
+    return (await callable({
+      kind,
+      description: str(body.description).trim(),
+      category: str(body.category, 'other'),
+      supplier: strOrNull(body.supplier) ?? undefined,
+      amountPkr: pkrAmount(body.amountPkr, kind === 'purchase' ? 'purchase amount' : 'expense amount'),
+      paidAt: paidAtDate(body.paidAt),
+      reference: strOrNull(body.reference) ?? undefined,
+      note: strOrNull(body.note) ?? undefined
+    })).data;
+  } catch (error) {
+    throw toApiError(error, '/api/admin/finance');
   }
-  const allowed: readonly string[] = kind === 'purchase' ? PURCHASE_CATEGORIES : EXPENSE_CATEGORIES;
-  const rawCategory = str(body.category);
-  const entry = {
-    kind,
-    category: allowed.includes(rawCategory) ? rawCategory : 'other',
-    supplier: strOrNull(body.supplier)?.slice(0, 120) ?? null,
-    description,
-    amountPkr: pkrAmount(body.amountPkr, kind === 'purchase' ? 'purchase amount' : 'expense amount'),
-    paidAt: paidAtDate(body.paidAt),
-    reference: strOrNull(body.reference)?.slice(0, 80) ?? null,
-    note: strOrNull(body.note)?.slice(0, 500) ?? null,
-    createdAt: nowIso(),
-    recordedByEmail: fbUser.email ?? null,
-    recordedByUid: fbUser.uid
-  };
-  const ref = await addDoc(collection(db, kind === 'purchase' ? 'purchases' : 'expenses'), {
-    ...entry,
-    _ts: serverTimestamp()
-  });
-  await audit(kind === 'purchase' ? 'finance.purchase' : 'finance.expense', kind, ref.id, {
-    description: entry.description,
-    amountPkr: entry.amountPkr,
-    category: entry.category,
-    paidAt: entry.paidAt
-  });
-  return { entry: { id: ref.id, ...entry } };
 }
 
 async function financeSummary(url: URL) {
@@ -1427,62 +1411,21 @@ async function savePost(id: string | null, body: Record<string, unknown>) {
 }
 
 async function adjustStock(id: string, body: Record<string, unknown>) {
-  const delta = Math.trunc(num(body.delta));
-  if (!delta) throw new ApiError(400, 'invalid_delta', 'Enter a stock change other than zero.', null);
-  const variantId = strOrNull(body.variantId);
-  const reason = str(body.reason, 'correction');
-  const note = strOrNull(body.note);
-
-  const result = await runTransaction(db, async (tx) => {
-    const productRef = doc(db, 'products', id);
-    const snapshot = await tx.get(productRef);
-    if (!snapshot.exists()) throw new ApiError(404, 'not_found', 'That piece could not be found.', null);
-    const product = productFromDoc(snapshot.id, snapshot.data());
-    let variants: AdminVariant[] = product.variants ?? [];
-    let stockQuantity = product.stock.quantity;
-    if (variantId) {
-      const variant = (product.variants ?? []).find((row) => row.id === variantId);
-      if (!variant) throw new ApiError(404, 'variant_not_found', 'That size could not be found.', null);
-      const next = Math.max(0, variant.stockQuantity + delta);
-      variants = (product.variants ?? []).map((row) =>
-        row.id === variantId
-          ? { ...row, stockQuantity: next, stockStatus: next <= 0 ? 'out_of_stock' : next <= 5 ? 'low_stock' : 'in_stock' }
-          : row
-      );
-      stockQuantity = variants.reduce((sum, row) => sum + row.stockQuantity, 0);
-    } else {
-      stockQuantity = Math.max(0, product.stock.quantity + delta);
-    }
-    const status: StockStatus =
-      stockQuantity <= 0 ? 'out_of_stock' : stockQuantity <= 5 ? 'low_stock' : 'in_stock';
-    tx.update(productRef, {
-      variants,
-      stock: {
-        status: product.stock.isPublic ? status : 'availability_to_confirm',
-        quantity: stockQuantity,
-        label: product.stock.isPublic ? stockLabel(status) : 'Made to order',
-        isPublic: product.stock.isPublic
-      },
-      updatedAt: nowIso()
-    });
-    return { product, variants };
-  });
-
-  const variant = variantId ? (result.variants ?? []).find((row) => row.id === variantId) ?? null : null;
-  await addDoc(collection(db, 'inventory_movements'), {
-    productId: id,
-    variantId,
-    delta,
-    reason,
-    note,
-    size: variant?.size ?? null,
-    colour: variant?.colour ?? result.product.colour,
-    actorEmail: firebaseAuth.currentUser?.email ?? null,
-    createdAt: nowIso(),
-    _ts: serverTimestamp()
-  });
-  await audit('stock.adjusted', 'stock', id, { delta, variantId, reason, note });
-  return { ok: true };
+  const callable = httpsCallable<
+    { productId: string; delta: number; variantId?: string; reason: string; note?: string },
+    { ok: boolean }
+  >(firebaseFunctions, 'inventoryAdjust');
+  try {
+    return (await callable({
+      productId: id,
+      delta: Math.trunc(num(body.delta)),
+      variantId: strOrNull(body.variantId) ?? undefined,
+      reason: str(body.reason, 'correction'),
+      note: strOrNull(body.note) ?? undefined
+    })).data;
+  } catch (error) {
+    throw toApiError(error, '/api/admin/inventory/adjust');
+  }
 }
 
 async function movements(id: string) {
