@@ -8,15 +8,12 @@ import {
   getDoc,
   getDocs,
   query,
-  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
   where,
   type DocumentData,
-  type DocumentReference,
-  type DocumentSnapshot
 } from 'firebase/firestore';
 import { updateProfile } from 'firebase/auth';
 import { httpsCallable } from 'firebase/functions';
@@ -1090,6 +1087,15 @@ async function changeOrderStatus(id: string, body: Record<string, unknown>) {
   } catch (error) {
     throw toApiError(error, '/api/admin/orders/status');
   }
+}
+
+async function adminBespoke(url: URL) {
+  const status = url.searchParams.get('status');
+  const snapshot = await getDocs(collection(db, 'bespoke_orders'));
+  let items = snapshot.docs.map((item) => bespokeFrom(item.id, item.data()));
+  if (status && status !== 'all') items = items.filter((item) => item.status === status);
+  items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return { items };
 }
 
 async function patchBespoke(id: string, body: Record<string, unknown>) {
