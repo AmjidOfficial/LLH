@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +22,24 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build:web
-      - run: npx --yes firebase-tools@15 deploy --only hosting --project legacy-leathers --non-interactive
+      - name: Type-check API and web
+        run: npm run typecheck
+      - name: Run API integration tests
+        run: npm test
+      - name: Build production web bundle
+        run: npm run build:web
+
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Deploy Hosting
+        run: npx --yes firebase-tools@15 deploy --only hosting --project legacy-leathers --non-interactive
         env:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
