@@ -12,7 +12,7 @@
   "dependencies": {
     "@fontsource/cormorant-garamond": "^5.1.1",
     "@fontsource/dm-sans": "^5.1.1",
-    "firebase": "^13.4.0",
+    "firebase": "^13.5.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.1.1"
